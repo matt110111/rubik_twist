@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Cube Solver" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <title>Rubik's Cube — 2-Photo Auto Solver</title>
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-icon" />
+        <div class="brand-text">
+          <h1>Rubik's Solver</h1>
+          <p id="header-subtitle">2-photo auto scan • 3D step-by-step</p>
+        </div>
+      </div>
+
+      <nav class="mode-pills" aria-label="App Steps">
+        <button type="button" class="mode-pill is-active" data-step="scan">
+          <span class="pill-dot">1</span>
+          <span>Scan</span>
+        </button>
+        <button type="button" class="mode-pill" data-step="review" id="nav-review" disabled>
+          <span class="pill-dot">2</span>
+          <span>Review</span>
+        </button>
+        <button type="button" class="mode-pill" data-step="solve" id="nav-solve" disabled>
+          <span class="pill-dot">3</span>
+          <span>Solve</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Solver engine warming badge -->
+    <div id="engine-toast" class="engine-toast hidden" role="status" aria-live="polite">
+      <span class="spinner-xs"></span>
+      <span id="engine-toast-text">Preparing Kociemba solver…</span>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- VIEW 1: TWO-PHOTO AUTO SCANNER                                        -->
+    <!-- ===================================================================== -->
+    <section id="view-scan" class="view is-active">
+      <div class="scan-layout">
+        <div class="camera-card">
+          <div class="camera-stage" id="camera-stage">
+            <video id="camera-video" playsinline autoplay muted></video>
+            <canvas id="camera-overlay"></canvas>
+
+            <!-- Top overlay status pill -->
+            <div class="cam-hud-top">
+              <div class="shot-badge" id="shot-badge">
+                <span class="shot-num" id="shot-num">Photo 1 / 2</span>
+                <span class="shot-faces" id="shot-faces">Top • Front-Left • Front-Right</span>
+              </div>
+              <button type="button" id="btn-auto-toggle" class="chip-toggle is-on" aria-pressed="true">
+                <span class="dot-live"></span>
+                <span>Auto</span>
+              </button>
+            </div>
+
+            <!-- Hold-steady status banner -->
+            <div class="cam-hud-bottom">
+              <div class="status-pill" id="scan-status-pill">
+                <span id="scan-status-text">Align the cube corner inside the hexagon</span>
+              </div>
+              <div class="align-bar" aria-hidden="true">
+                <div class="align-bar-fill" id="align-bar-fill"></div>
+              </div>
+            </div>
+
+            <!-- Shutter flash -->
+            <div class="shutter-flash" id="shutter-flash"></div>
+
+            <!-- Fallback overlay when camera unavailable / blocked -->
+            <div class="camera-fallback hidden" id="camera-fallback">
+              <div class="fallback-card">
+                <div class="fallback-icon">📷</div>
+                <h2 id="fallback-title">Camera not available</h2>
+                <p id="fallback-message">
+                  Live camera needs HTTPS or camera permission on your phone. You can still upload or snap 2 corner photos directly.
+                </p>
+                <div class="fallback-actions">
+                  <button type="button" class="btn btn-primary" id="btn-retry-cam">Try Camera</button>
+                  <label class="btn btn-secondary file-btn">
+                    Take / Upload Photo
+                    <input type="file" accept="image/*" capture="environment" id="input-photo-fallback" hidden />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Calibration overlay modal (when adjusting corners after a photo) -->
+            <div class="calibrate-overlay hidden" id="calibrate-overlay">
+              <canvas id="calibrate-canvas"></canvas>
+              <div class="calibrate-hud-top">
+                <span id="calibrate-title">Drag corners to match Photo 1</span>
+              </div>
+              <div class="calibrate-hud-bottom">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-cal-cancel">Retake</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-cal-reset">Reset Grid</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-cal-done">Use Photo</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Camera controls bar -->
+          <div class="cam-controls">
+            <label class="btn-circle-sm file-btn" title="Upload or take photo">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+              </svg>
+              <input type="file" accept="image/*" capture="environment" id="input-photo-upload" hidden />
+            </label>
+
+            <button type="button" id="btn-shutter" class="shutter-btn" aria-label="Capture photo">
+              <svg class="shutter-ring" viewBox="0 0 88 88">
+                <circle class="shutter-ring-bg" cx="44" cy="44" r="39" />
+                <circle class="shutter-ring-fg" id="shutter-ring-fg" cx="44" cy="44" r="39" />
+              </svg>
+              <span class="shutter-core"></span>
+            </button>
+
+            <button type="button" id="btn-flip-cam" class="btn-circle-sm" title="Switch camera" aria-label="Switch camera">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Side / Bottom Guide & Captured Thumbnails -->
+        <aside class="scan-sidebar">
+          <div class="card">
+            <div class="card-header">
+              <h2>How 2-Photo Scan Works</h2>
+              <button type="button" class="text-link" id="btn-load-demo">Try Demo Cube</button>
+            </div>
+
+            <div class="photo-slots">
+              <div class="photo-slot is-active" id="slot-1">
+                <div class="slot-thumb" id="slot-1-thumb">
+                  <span class="slot-placeholder">1</span>
+                </div>
+                <div class="slot-info">
+                  <strong>Photo 1: Front Corner</strong>
+                  <span id="slot-1-desc">Shows Top, Front-Left &amp; Front-Right</span>
+                </div>
+                <button type="button" class="slot-retake hidden" id="btn-retake-1">Edit</button>
+              </div>
+
+              <div class="photo-slot" id="slot-2">
+                <div class="slot-thumb" id="slot-2-thumb">
+                  <span class="slot-placeholder">2</span>
+                </div>
+                <div class="slot-info">
+                  <strong>Photo 2: Flip Top → Bottom</strong>
+                  <span id="slot-2-desc">Roll cube straight forward to opposite corner</span>
+                </div>
+                <button type="button" class="slot-retake hidden" id="btn-retake-2">Edit</button>
+              </div>
+            </div>
+
+            <div class="flip-guide" id="flip-guide">
+              <svg viewBox="0 0 220 76" class="flip-svg" aria-hidden="true">
+                <!-- Photo 1 mini cube -->
+                <g transform="translate(42 38)">
+                  <polygon points="0,-24 22,-12 0,0 -22,-12" fill="#ffd500" stroke="#0f172a" stroke-width="2"/>
+                  <polygon points="-22,-12 0,0 0,24 -22,12" fill="#e11d48" stroke="#0f172a" stroke-width="2"/>
+                  <polygon points="22,-12 22,12 0,24 0,0" fill="#2563eb" stroke="#0f172a" stroke-width="2"/>
+                  <text y="35" text-anchor="middle" fill="#94a3b8" font-size="9" font-weight="600">Shot 1</text>
+                </g>
+                <!-- Curved flip arrow -->
+                <path d="M 78 28 Q 110 4 142 28" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"/>
+                <polygon points="145,30 135,28 141,20" fill="#fbbf24"/>
+                <text x="110" y="50" text-anchor="middle" fill="#fde047" font-size="10" font-weight="700">Flip straight</text>
+                <text x="110" y="61" text-anchor="middle" fill="#94a3b8" font-size="9">top over bottom</text>
+                <!-- Photo 2 mini cube -->
+                <g transform="translate(178 38)">
+                  <polygon points="0,-24 22,-12 0,0 -22,-12" fill="#f8fafc" stroke="#0f172a" stroke-width="2"/>
+                  <polygon points="-22,-12 0,0 0,24 -22,12" fill="#16a34a" stroke="#0f172a" stroke-width="2"/>
+                  <polygon points="22,-12 22,12 0,24 0,0" fill="#f97316" stroke="#0f172a" stroke-width="2"/>
+                  <text y="35" text-anchor="middle" fill="#94a3b8" font-size="9" font-weight="600">Shot 2</text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="scan-footer-actions">
+              <button type="button" class="btn btn-secondary" id="btn-manual-input">Enter Colors Manually</button>
+              <button type="button" class="btn btn-primary" id="btn-go-review" disabled>Review &amp; Solve</button>
+            </div>
+          </div>
+
+          <div class="card card-compact">
+            <p class="tip-line">
+              <strong>Auto-capture tip:</strong> Hold the cube ~25 cm away in even light. It snaps automatically once all 3 faces sit inside the hexagon and stay steady. You can also load the <button type="button" class="inline-link" id="btn-load-yellow-cross">Yellow Cross preset</button>.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VIEW 2: REVIEW & TAP-TO-FIX COLORS                                    -->
+    <!-- ===================================================================== -->
+    <section id="view-review" class="view">
+      <div class="review-layout">
+        <div class="review-main">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Check &amp; Fix Colors</h2>
+                <p class="muted-sm">Tap a color below, then tap any sticker to fix it.</p>
+              </div>
+              <div class="review-header-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-adjust-p1">Adjust P1</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-adjust-p2">Adjust P2</button>
+              </div>
+            </div>
+
+            <!-- Color Brush Palette -->
+            <div class="palette" id="color-palette" role="radiogroup" aria-label="Sticker color brush">
+              <!-- Populated dynamically -->
+            </div>
+
+            <!-- Validation Status Banner -->
+            <div id="validation-banner" class="validation-banner is-ok">
+              <span id="validation-text">Checking cube validity…</span>
+            </div>
+
+            <!-- 2D Unfolded Cube Net -->
+            <div class="net-wrapper">
+              <div class="cube-net" id="cube-net">
+                <!-- Populated dynamically -->
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="review-sidebar">
+          <div class="card">
+            <div class="card-header">
+              <h2>3D Preview</h2>
+              <span class="muted-xs">Drag to verify</span>
+            </div>
+            <div id="review-preview-container" class="mini-3d-box"></div>
+            <div class="review-actions">
+              <button type="button" class="btn btn-secondary" id="btn-back-scan">Back to Scan</button>
+              <button type="button" class="btn btn-primary" id="btn-solve-now">
+                <span id="btn-solve-label">Solve Cube</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card card-compact hidden" id="photo-preview-card">
+            <div class="mini-photo-pair">
+              <figure>
+                <img id="review-img-1" alt="Photo 1" />
+                <figcaption>Photo 1 (U • F • R)</figcaption>
+              </figure>
+              <figure>
+                <img id="review-img-2" alt="Photo 2" />
+                <figcaption>Photo 2 (D • L • B)</figcaption>
+              </figure>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- VIEW 3: INTERACTIVE 3D SOLUTION VIEWER                                -->
+    <!-- ===================================================================== -->
+    <section id="view-solve" class="view">
+      <div class="solve-layout">
+        <div class="stage-3d">
+          <div id="canvas-container" class="canvas-container"></div>
+
+          <!-- Top-Left Hint & Grip Pill -->
+          <div class="hud-top-left">
+            <div class="hud-chip">Drag to orbit • Pinch to zoom</div>
+            <div class="hud-chip hud-grip" id="grip-pill">
+              Hold Photo 1 orientation: Top on top, Front toward you.
+            </div>
+          </div>
+
+          <!-- Camera preset chips -->
+          <div class="hud-cam-presets">
+            <button type="button" class="cam-chip is-active" data-cam="default">Default</button>
+            <button type="button" class="cam-chip" data-cam="top">Top</button>
+            <button type="button" class="cam-chip" data-cam="photo1">Photo 1</button>
+            <button type="button" class="cam-chip" data-cam="photo2">Photo 2</button>
+          </div>
+
+          <!-- Solved Banner -->
+          <div id="solved-banner" class="solved-banner hidden">
+            <div class="solved-icon">✓</div>
+            <div>
+              <strong>Cube Solved!</strong>
+              <span>All 6 faces are complete.</span>
+            </div>
+          </div>
+
+          <!-- Bottom Move Callout -->
+          <div class="hud-callout">
+            <div class="callout-card">
+              <div class="callout-badge" id="callout-badge">•</div>
+              <div class="callout-body">
+                <div class="callout-meta">
+                  <span id="callout-stage" class="callout-stage">Ready to Solve</span>
+                  <span id="callout-step-count" class="callout-count">0 / 0</span>
+                </div>
+                <p id="callout-action" class="callout-action">Press Play or Next to begin</p>
+                <p id="callout-note" class="callout-note">Matches your exact cube orientation from Photo 1.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="solve-panel">
+          <!-- Playback controls -->
+          <div class="card card-compact">
+            <div class="playback-head">
+              <span class="section-label">Playback</span>
+              <div class="speed-control">
+                <span class="muted-xs">Speed</span>
+                <input id="speed-slider" type="range" min="1" max="3" step="1" value="2" aria-label="Animation Speed" />
+                <span id="speed-label" class="speed-label">Normal</span>
+              </div>
+            </div>
+
+            <div class="playback-grid">
+              <button type="button" id="btn-reset" class="ctrl-btn" title="Reset (R)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                <span>Reset</span>
+              </button>
+              <button type="button" id="btn-prev" class="ctrl-btn" title="Previous (←)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+                </svg>
+                <span>Prev</span>
+              </button>
+              <button type="button" id="btn-play" class="ctrl-btn ctrl-play" title="Play / Pause (Space)">
+                <svg id="icon-play" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+                <svg id="icon-pause" class="hidden" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+                </svg>
+                <span id="label-play">Play</span>
+              </button>
+              <button type="button" id="btn-next" class="ctrl-btn" title="Next (→)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                </svg>
+                <span>Next</span>
+              </button>
+            </div>
+
+            <div class="solve-secondary-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-edit-colors">Edit Colors</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-new-scan">New Scan</button>
+            </div>
+          </div>
+
+          <!-- Move strip -->
+          <div class="card card-compact moves-card">
+            <div class="playback-head">
+              <span class="section-label" id="solution-summary-title">Solution Moves</span>
+              <span class="muted-xs">Tap move to jump</span>
+            </div>
+            <div id="move-strip" class="move-strip"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

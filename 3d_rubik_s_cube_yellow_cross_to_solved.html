@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Rubik's Cube — Yellow Cross to Solved (34 Moves)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #0f172a;
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+    .font-mono-code {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+    #canvas-container canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+      cursor: grab;
+    }
+    #canvas-container canvas:active {
+      cursor: grabbing;
+    }
+    /* Custom range slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 9999px;
+      background: #1e293b;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #fbbf24;
+      border: 2px solid #0f172a;
+      margin-top: -5px;
+      box-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+  </style>
+  <!-- ES Module Import Map for Three.js & OrbitControls via unpkg -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="min-h-screen flex flex-col bg-[#0f172a] text-slate-100 selection:bg-amber-500/30">
+
+  <!-- Top Bar -->
+  <header class="w-full border-b border-slate-800/90 bg-slate-950/80 backdrop-blur-md px-4 sm:px-6 py-3 flex flex-col gap-3 z-20">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#ffd500] via-[#e11d48] to-[#2563eb] p-[2px] shadow-lg shadow-amber-500/10 shrink-0">
+          <div class="w-full h-full rounded-[10px] bg-slate-950 flex items-center justify-center font-mono-code text-xs font-bold text-amber-300">
+            3x3
+          </div>
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-white leading-tight">
+            Yellow Cross → Solved (34 Moves)
+          </h1>
+          <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5">
+            Yellow stays on <span class="text-[#fde047] font-semibold">Top</span> the whole time • Start with <span class="text-[#fb7185] font-semibold">Red</span> Front &amp; <span class="text-[#60a5fa] font-semibold">Blue</span> Right
+          </p>
+        </div>
+      </div>
+
+      <!-- Camera Preset Buttons -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button
+          id="btn-cam-default"
+          type="button"
+          class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-400/15 text-amber-300 border border-amber-400/40 hover:bg-amber-400/25 transition-all"
+        >
+          Default View
+        </button>
+        <button
+          id="btn-cam-top"
+          type="button"
+          class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/80 transition-all"
+        >
+          Top View
+        </button>
+        <button
+          id="btn-cam-photo1"
+          type="button"
+          class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 text-emerald-300 border border-slate-700/80 transition-all"
+          title="View Green-Orange corner (matches Photo 1)"
+        >
+          Photo 1 Angle
+        </button>
+        <button
+          id="btn-cam-photo2"
+          type="button"
+          class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 text-sky-300 border border-slate-700/80 transition-all"
+          title="View Blue-Red corner (matches Photo 2)"
+        >
+          Photo 2 Angle
+        </button>
+      </div>
+    </div>
+
+    <!-- 3 Clickable Stage Tabs -->
+    <nav id="stage-tabs" class="grid grid-cols-3 gap-2" aria-label="Solve Stages">
+      <!-- Populated dynamically -->
+    </nav>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 flex flex-col lg:flex-row w-full max-w-[1600px] mx-auto overflow-hidden">
+
+    <!-- Center Stage: 3D Canvas -->
+    <section class="relative flex-1 min-h-[390px] sm:min-h-[480px] lg:min-h-[calc(100vh-118px)] bg-[radial-gradient(circle_at_50%_42%,#1e293b_0%,#0f172a_74%)] flex flex-col">
+      <!-- Three.js Canvas Mount -->
+      <div id="canvas-container" class="w-full h-full flex-1"></div>
+
+      <!-- Top-Left Orbit Hint & Grip Pill -->
+      <div class="pointer-events-none absolute top-3 left-3 sm:top-4 sm:left-4 z-10 flex flex-col gap-1.5 max-w-[260px] sm:max-w-sm">
+        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/75 border border-slate-800/90 backdrop-blur-md text-[11px] text-slate-300 shadow-lg w-fit">
+          Drag to orbit • Scroll to zoom
+        </div>
+        <div id="grip-pill" class="px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-800/90 backdrop-blur-md text-[11px] text-amber-200/95 shadow-lg leading-snug">
+          Grip: Hold Red in Front, Blue on Right, Yellow on Top.
+        </div>
+      </div>
+
+      <!-- Celebratory Completion Banner -->
+      <div
+        id="solved-banner"
+        class="hidden absolute top-3 right-3 sm:top-4 sm:right-4 z-10 max-w-xs px-4 py-3 rounded-2xl bg-emerald-950/90 border border-emerald-400/60 backdrop-blur-md shadow-2xl shadow-emerald-900/40"
+      >
+        <div class="flex items-center gap-3">
+          <div class="w-8 h-8 rounded-full bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center shrink-0">
+            <svg class="w-4 h-4 text-emerald-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          </div>
+          <div>
+            <p class="text-sm font-bold text-emerald-200 leading-tight">Cube Solved!</p>
+            <p class="text-xs text-emerald-300/85 mt-0.5">All 6 faces are 100% complete.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom-Center Live Move Callout -->
+      <div class="pointer-events-none absolute bottom-3 left-3 right-3 sm:bottom-5 sm:left-5 sm:right-5 flex justify-center z-10">
+        <div class="pointer-events-auto w-full max-w-xl rounded-2xl bg-slate-950/88 border border-slate-800/90 backdrop-blur-md px-4 py-3 shadow-2xl flex items-center gap-4">
+          <div
+            id="callout-badge"
+            class="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-slate-800/90 border border-slate-700 flex items-center justify-center font-mono-code text-xl sm:text-2xl font-bold text-amber-300 shrink-0 shadow-inner"
+          >
+            •
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <span id="callout-stage" class="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                Starting Position
+              </span>
+              <span id="callout-step-count" class="text-[11px] font-mono-code text-slate-400">
+                0 / 34
+              </span>
+            </div>
+            <p id="callout-action" class="text-sm sm:text-base font-semibold text-white mt-0.5 leading-snug">
+              Yellow Cross on top — Sune OLL + Gd-Perm PLL
+            </p>
+            <p id="callout-note" class="text-xs text-slate-400 mt-0.5 leading-snug">
+              Press Play or Next to step through all 3 stages to a 100% solved cube.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right / Bottom: Control Panel -->
+    <aside class="w-full lg:w-[410px] xl:w-[440px] border-t lg:border-t-0 lg:border-l border-slate-800/90 bg-slate-950/90 p-4 sm:p-5 flex flex-col gap-4 lg:max-h-[calc(100vh-118px)] overflow-y-auto custom-scroll">
+
+      <!-- Playback Controls -->
+      <div class="rounded-2xl bg-slate-900/85 border border-slate-800 p-4 flex flex-col gap-3.5 shrink-0">
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Playback</span>
+          <div class="flex items-center gap-2.5">
+            <span class="text-[11px] text-slate-400">Speed</span>
+            <input
+              id="speed-slider"
+              type="range"
+              min="1"
+              max="3"
+              step="1"
+              value="2"
+              class="w-24"
+              aria-label="Animation Speed"
+            />
+            <span id="speed-label" class="font-mono-code text-xs font-bold text-amber-300 w-14 text-right">Normal</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-4 gap-2">
+          <!-- Reset -->
+          <button
+            id="btn-reset"
+            type="button"
+            class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-slate-200 transition-all active:scale-95"
+            title="Reset Cube (R)"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span class="text-[11px] font-semibold">Reset</span>
+          </button>
+
+          <!-- Prev -->
+          <button
+            id="btn-prev"
+            type="button"
+            class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-slate-200 transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
+            title="Previous Move (Left Arrow)"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+            <span class="text-[11px] font-semibold">Prev</span>
+          </button>
+
+          <!-- Play / Pause -->
+          <button
+            id="btn-play"
+            type="button"
+            class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold shadow-lg shadow-amber-400/20 transition-all active:scale-95"
+            title="Play / Pause (Space)"
+          >
+            <svg id="icon-play" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+            <svg id="icon-pause" class="w-4 h-4 hidden" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+            </svg>
+            <span id="label-play" class="text-[11px] font-bold">Play</span>
+          </button>
+
+          <!-- Next -->
+          <button
+            id="btn-next"
+            type="button"
+            class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-slate-200 transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
+            title="Next Move (Right Arrow)"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+            <span class="text-[11px] font-semibold">Next</span>
+          </button>
+        </div>
+
+        <p class="text-[11px] text-slate-500 text-center">
+          Shortcuts: <span class="font-mono-code text-slate-400">Space</span> Play • <span class="font-mono-code text-slate-400">←</span> <span class="font-mono-code text-slate-400">→</span> Step • <span class="font-mono-code text-slate-400">R</span> Reset
+        </p>
+      </div>
+
+      <!-- 34-Move Sequence Grouped by 3 Stages -->
+      <div class="rounded-2xl bg-slate-900/85 border border-slate-800 p-4 flex flex-col gap-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">34-Move Solution</span>
+          <span class="text-[11px] text-slate-500">Click any move to jump</span>
+        </div>
+
+        <div id="move-strip" class="flex flex-col gap-4">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // =========================================================================
+    // 1. EXACT 3-STAGE SOLUTION SEQUENCE (34 MOVES)
+    // =========================================================================
+    const MOVE_DESCRIPTIONS = {
+      "R":  "Right face up away from you (90° clockwise)",
+      "R'": "Right face down toward you (90° counter-clockwise)",
+      "R2": "Right face 180° (half turn)",
+      "L":  "Left face down toward you (90° clockwise)",
+      "L'": "Left face up away from you (90° counter-clockwise)",
+      "U":  "Top face to the left (90° clockwise)",
+      "U'": "Top face to the right (90° counter-clockwise)",
+      "U2": "Top face 180° (half turn)",
+      "F":  "Front face clockwise (90°)",
+      "F'": "Front face counter-clockwise (90°)",
+      "y":  "Rotate whole cube clockwise so Green is in Back & Blue is in Front"
+    };
+
+    const INVERSE_MOVE = {
+      "R": "R'", "R'": "R", "R2": "R2_REV",
+      "L": "L'", "L'": "L",
+      "U": "U'", "U'": "U", "U2": "U2_REV",
+      "D": "D'", "D'": "D",
+      "F": "F'", "F'": "F",
+      "B": "B'", "B'": "B",
+      "y": "y'", "y'": "y"
+    };
+
+    const STAGES = [
+      {
+        id: 1,
+        shortTitle: "1. Yellow Top",
+        fullTitle: "Stage 1 — Finish Yellow Top (Sune)",
+        grip: "Hold Red in Front, Blue on Right, Yellow on Top.",
+        result: "Makes the entire top face solid Yellow with Blue headlights on the Left.",
+        colorClass: "text-sky-400",
+        moves: ["R", "U", "R'", "U", "R", "U2", "R'"]
+      },
+      {
+        id: 2,
+        shortTitle: "2. Corners",
+        fullTitle: "Stage 2 — Solve All 4 Corners (T-Perm + U2)",
+        grip: "Keep the Blue headlights on your Left (Red still in Front).",
+        result: "Solves all 4 top corners and completes the entire Green face.",
+        colorClass: "text-amber-400",
+        moves: ["R", "U", "R'", "U'", "R'", "F", "R2", "U'", "R'", "U'", "R", "U", "R'", "F'", "U2"]
+      },
+      {
+        id: 3,
+        shortTitle: "3. Final Edges",
+        fullTitle: "Stage 3 — Finish Last 3 Edges (y + Ua-Perm)",
+        grip: "Turn the whole cube clockwise (y) so solved Green is in Back and Blue is in Front.",
+        result: "Cycles the last 3 edges into place — 100% SOLVED!",
+        colorClass: "text-emerald-400",
+        moves: ["y", "R", "U'", "R", "U", "R", "U", "R", "U'", "R'", "U'", "R2"]
+      }
+    ];
+
+    // Flatten into 34 steps and record stage boundaries
+    const STEPS = [];
+    let stepCursor = 0;
+    STAGES.forEach((stage) => {
+      stage.startStep = stepCursor;
+      stage.moves.forEach((move) => {
+        STEPS.push({
+          move,
+          stageId: stage.id,
+          stageTitle: stage.fullTitle,
+          stageGrip: stage.grip,
+          stageResult: stage.result,
+          colorClass: stage.colorClass,
+          description: MOVE_DESCRIPTIONS[move] || move
+        });
+        stepCursor++;
+      });
+      stage.endStep = stepCursor;
+    });
+
+    // Exact inverse sequence to build Step 0 from a 100% solved cube
+    const INVERSE_SCRAMBLE = STEPS.slice().reverse().map((s) => INVERSE_MOVE[s.move]);
+
+    // Standard Singmaster rotation rules in Three.js right-handed coordinates (+X Right, +Y Up, +Z Front)
+    const MOVE_CONFIG = {
+      "R":      { axis: 'x', layers: [1],        angle: -Math.PI / 2 },
+      "R'":     { axis: 'x', layers: [1],        angle:  Math.PI / 2 },
+      "R2":     { axis: 'x', layers: [1],        angle: -Math.PI },
+      "R2_REV": { axis: 'x', layers: [1],        angle:  Math.PI },
+      "L":      { axis: 'x', layers: [-1],       angle:  Math.PI / 2 },
+      "L'":     { axis: 'x', layers: [-1],       angle: -Math.PI / 2 },
+      "U":      { axis: 'y', layers: [1],        angle: -Math.PI / 2 },
+      "U'":     { axis: 'y', layers: [1],        angle:  Math.PI / 2 },
+      "U2":     { axis: 'y', layers: [1],        angle: -Math.PI },
+      "U2_REV": { axis: 'y', layers: [1],        angle:  Math.PI },
+      "D":      { axis: 'y', layers: [-1],       angle:  Math.PI / 2 },
+      "D'":     { axis: 'y', layers: [-1],       angle: -Math.PI / 2 },
+      "F":      { axis: 'z', layers: [1],        angle: -Math.PI / 2 },
+      "F'":     { axis: 'z', layers: [1],        angle:  Math.PI / 2 },
+      "B":      { axis: 'z', layers: [-1],       angle:  Math.PI / 2 },
+      "B'":     { axis: 'z', layers: [-1],       angle: -Math.PI / 2 },
+      "y":      { axis: 'y', layers: [-1, 0, 1], angle: -Math.PI / 2 },
+      "y'":     { axis: 'y', layers: [-1, 0, 1], angle:  Math.PI / 2 }
+    };
+
+    // Standard Western color scheme for initial grip:
+    // U (+Y) Yellow, D (-Y) White, F (+Z) Red, B (-Z) Orange, R (+X) Blue, L (-X) Green
+    const COLORS = {
+      U: 0xffd500, // Yellow
+      D: 0xf8fafc, // White
+      F: 0xe11d48, // Red
+      B: 0xf97316, // Orange
+      R: 0x2563eb, // Blue
+      L: 0x16a34a, // Green
+      BODY: 0x14171f
+    };
+
+    // =========================================================================
+    // 2. THREE.JS SCENE, LIGHTING & CAMERA PRESETS
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+      38,
+      container.clientWidth / Math.max(container.clientHeight, 1),
+      0.1,
+      100
+    );
+
+    const CAM_PRESETS = {
+      default: new THREE.Vector3(4.2, 3.6, 4.6),   // Front-Right-Top (Red Front, Blue Right, Yellow Top)
+      top:     new THREE.Vector3(0.01, 6.9, 1.35), // Top-down view
+      photo1:  new THREE.Vector3(-4.4, 3.4, -4.2), // Green (-X) & Orange (-Z) corner (matches Photo 1)
+      photo2:  new THREE.Vector3(4.5, 3.3, 4.2)    // Blue (+X) & Red (+Z) corner (matches Photo 2)
+    };
+    camera.position.copy(CAM_PRESETS.default);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.enablePan = false;
+    controls.minDistance = 4.2;
+    controls.maxDistance = 12.0;
+    controls.target.set(0, 0, 0);
+    controls.update();
+
+    // Studio lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.84));
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.92);
+    keyLight.position.set(6, 10, 7);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.48);
+    fillLight.position.set(-7, -4, -6);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xfef3c7, 0.35);
+    rimLight.position.set(-4, 7, -5);
+    scene.add(rimLight);
+
+    const cubeGroup = new THREE.Group();
+    scene.add(cubeGroup);
+
+    const pivot = new THREE.Group();
+    cubeGroup.add(pivot);
+
+    // =========================================================================
+    // 3. FLOATING FACE ORIENTATION LABELS (FRONT / RIGHT / TOP)
+    // =========================================================================
+    function createFaceLabelSprite(text, bgHex, textHex) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 72;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = bgHex;
+      ctx.beginPath();
+      ctx.roundRect(12, 10, 232, 52, 26);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.fillStyle = textHex;
+      ctx.font = '700 28px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 128, 37);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.needsUpdate = true;
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+      const sprite = new THREE.Sprite(mat);
+      sprite.scale.set(1.15, 0.32, 1);
+      return sprite;
+    }
+
+    const frontLabel = createFaceLabelSprite('FRONT', 'rgba(15,23,42,0.78)', '#f8fafc');
+    frontLabel.position.set(0, -1.85, 2.05);
+    scene.add(frontLabel);
+
+    const rightLabel = createFaceLabelSprite('RIGHT', 'rgba(15,23,42,0.78)', '#93c5fd');
+    rightLabel.position.set(2.05, -1.85, 0);
+    scene.add(rightLabel);
+
+    const topLabel = createFaceLabelSprite('TOP (U)', 'rgba(15,23,42,0.78)', '#fde047');
+    topLabel.position.set(0, 2.25, 0);
+    scene.add(topLabel);
+
+    // =========================================================================
+    // 4. ANIMATED 3D CURVED TURN ARROW INDICATOR
+    // =========================================================================
+    const arrowGroup = new THREE.Group();
+    arrowGroup.visible = false;
+    scene.add(arrowGroup);
+
+    const arrowMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide
+    });
+
+    function showTurnArrow(moveName) {
+      // Clear previous arrow meshes
+      while (arrowGroup.children.length > 0) {
+        const child = arrowGroup.children[0];
+        if (child.geometry) child.geometry.dispose();
+        arrowGroup.remove(child);
+      }
+
+      const cfg = MOVE_CONFIG[moveName];
+      if (!cfg) {
+        arrowGroup.visible = false;
+        return;
+      }
+
+      const radius = cfg.layers.length === 3 ? 2.15 : 1.88;
+      const arcSpan = Math.abs(cfg.angle) > Math.PI * 0.75 ? Math.PI * 0.78 : Math.PI * 0.48;
+      const dir = Math.sign(cfg.angle); // +1 or -1 around axis
+
+      // Build curved tube along a circular arc in XY plane, then orient to axis
+      const points = [];
+      const segments = 24;
+      const startAng = -arcSpan / 2;
+      for (let i = 0; i <= segments; i++) {
+        const a = startAng + (arcSpan * i) / segments;
+        const theta = dir > 0 ? a : -a;
+        points.push(new THREE.Vector3(Math.cos(theta) * radius, Math.sin(theta) * radius, 0));
+      }
+      const curve = new THREE.CatmullRomCurve3(points);
+      const tubeGeo = new THREE.TubeGeometry(curve, 24, 0.055, 10, false);
+      const tubeMesh = new THREE.Mesh(tubeGeo, arrowMat);
+      arrowGroup.add(tubeMesh);
+
+      // Cone arrowhead at the end of the arc
+      const endPoint = points[points.length - 1];
+      const prevPoint = points[points.length - 2];
+      const tangent = new THREE.Vector3().subVectors(endPoint, prevPoint).normalize();
+
+      const coneGeo = new THREE.ConeGeometry(0.14, 0.32, 12);
+      const coneMesh = new THREE.Mesh(coneGeo, arrowMat);
+      coneMesh.position.copy(endPoint);
+      coneMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent);
+      arrowGroup.add(coneMesh);
+
+      // Orient & position arrowGroup onto the turning layer
+      arrowGroup.rotation.set(0, 0, 0);
+      arrowGroup.position.set(0, 0, 0);
+
+      const layerOffset = cfg.layers.length === 3 ? 0 : cfg.layers[0] * 1.05;
+      if (cfg.axis === 'x') {
+        arrowGroup.rotation.y = Math.PI / 2;
+        arrowGroup.position.x = layerOffset;
+      } else if (cfg.axis === 'y') {
+        arrowGroup.rotation.x = -Math.PI / 2;
+        arrowGroup.position.y = layerOffset;
+      } else if (cfg.axis === 'z') {
+        arrowGroup.position.z = layerOffset;
+      }
+
+      arrowGroup.visible = true;
+    }
+
+    function hideTurnArrow() {
+      arrowGroup.visible = false;
+    }
+
+    // =========================================================================
+    // 5. BUILD SOLVED CUBIES & APPLY EXACT INVERSE SCRAMBLE
+    // =========================================================================
+    let cubies = [];
+
+    function createRoundedRectShape(size, radius) {
+      const s = size / 2;
+      const r = radius;
+      const shape = new THREE.Shape();
+      shape.moveTo(-s + r, -s);
+      shape.lineTo(s - r, -s);
+      shape.quadraticCurveTo(s, -s, s, -s + r);
+      shape.lineTo(s, s - r);
+      shape.quadraticCurveTo(s, s, s - r, s);
+      shape.lineTo(-s + r, s);
+      shape.quadraticCurveTo(-s, s, -s, s - r);
+      shape.lineTo(-s, -s + r);
+      shape.quadraticCurveTo(-s, -s, -s + r, -s);
+      return shape;
+    }
+
+    const cubieBodyGeo = new THREE.BoxGeometry(0.94, 0.94, 0.94);
+    const cubieBodyMat = new THREE.MeshStandardMaterial({
+      color: COLORS.BODY,
+      roughness: 0.56,
+      metalness: 0.08
+    });
+    const stickerGeo = new THREE.ShapeGeometry(createRoundedRectShape(0.81, 0.11));
+
+    function makeSticker(hexColor) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: hexColor,
+        roughness: 0.25,
+        metalness: 0.04
+      });
+      return new THREE.Mesh(stickerGeo, mat);
+    }
+
+    function buildSolvedCube() {
+      cubies.forEach((c) => {
+        if (c.parent) c.parent.remove(c);
+      });
+      cubies = [];
+
+      const offset = 0.474;
+
+      for (let x = -1; x <= 1; x++) {
+        for (let y = -1; y <= 1; y++) {
+          for (let z = -1; z <= 1; z++) {
+            const cubie = new THREE.Group();
+            cubie.position.set(x, y, z);
+            cubie.add(new THREE.Mesh(cubieBodyGeo, cubieBodyMat));
+
+            if (z === 1) {
+              const s = makeSticker(COLORS.F);
+              s.position.z = offset;
+              cubie.add(s);
+            }
+            if (z === -1) {
+              const s = makeSticker(COLORS.B);
+              s.position.z = -offset;
+              s.rotation.y = Math.PI;
+              cubie.add(s);
+            }
+            if (x === 1) {
+              const s = makeSticker(COLORS.R);
+              s.position.x = offset;
+              s.rotation.y = Math.PI / 2;
+              cubie.add(s);
+            }
+            if (x === -1) {
+              const s = makeSticker(COLORS.L);
+              s.position.x = -offset;
+              s.rotation.y = -Math.PI / 2;
+              cubie.add(s);
+            }
+            if (y === 1) {
+              const s = makeSticker(COLORS.U);
+              s.position.y = offset;
+              s.rotation.x = -Math.PI / 2;
+              cubie.add(s);
+            }
+            if (y === -1) {
+              const s = makeSticker(COLORS.D);
+              s.position.y = -offset;
+              s.rotation.x = Math.PI / 2;
+              cubie.add(s);
+            }
+
+            cubeGroup.add(cubie);
+            cubies.push(cubie);
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 6. EXACT ROTATION MATH & ZERO-DRIFT SNAPPING
+    // =========================================================================
+    const _rotMatrix = new THREE.Matrix4();
+
+    function snapCubieTransform(cubie) {
+      cubie.position.set(
+        Math.round(cubie.position.x),
+        Math.round(cubie.position.y),
+        Math.round(cubie.position.z)
+      );
+
+      _rotMatrix.makeRotationFromQuaternion(cubie.quaternion);
+      const e = _rotMatrix.elements;
+      e[0] = Math.round(e[0]); e[1] = Math.round(e[1]); e[2] = Math.round(e[2]);
+      e[4] = Math.round(e[4]); e[5] = Math.round(e[5]); e[6] = Math.round(e[6]);
+      e[8] = Math.round(e[8]); e[9] = Math.round(e[9]); e[10] = Math.round(e[10]);
+      cubie.quaternion.setFromRotationMatrix(_rotMatrix);
+    }
+
+    function applyMoveInstant(moveName) {
+      const cfg = MOVE_CONFIG[moveName];
+      pivot.rotation.set(0, 0, 0);
+      pivot.updateMatrixWorld();
+
+      const layerCubies = cubies.filter((c) =>
+        cfg.layers.includes(Math.round(c.position[cfg.axis]))
+      );
+      layerCubies.forEach((c) => pivot.attach(c));
+
+      pivot.rotation[cfg.axis] = cfg.angle;
+      pivot.updateMatrixWorld();
+
+      layerCubies.forEach((c) => {
+        cubeGroup.attach(c);
+        snapCubieTransform(c);
+      });
+      pivot.rotation.set(0, 0, 0);
+    }
+
+    function setupStartingState() {
+      buildSolvedCube();
+      INVERSE_SCRAMBLE.forEach((m) => applyMoveInstant(m));
+    }
+
+    let activeAnim = null;
+
+    function animateMove(moveName, durationMs, onComplete) {
+      const cfg = MOVE_CONFIG[moveName];
+      pivot.rotation.set(0, 0, 0);
+      pivot.updateMatrixWorld();
+
+      const layerCubies = cubies.filter((c) =>
+        cfg.layers.includes(Math.round(c.position[cfg.axis]))
+      );
+      layerCubies.forEach((c) => pivot.attach(c));
+
+      showTurnArrow(moveName);
+
+      const isDouble = Math.abs(cfg.angle) > Math.PI * 0.75;
+      const finalDuration = isDouble ? Math.round(durationMs * 1.35) : durationMs;
+
+      activeAnim = {
+        axis: cfg.axis,
+        targetAngle: cfg.angle,
+        layerCubies,
+        startTime: performance.now(),
+        duration: finalDuration,
+        onComplete
+      };
+    }
+
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    // =========================================================================
+    // 7. PLAYBACK STATE & UI SYNCHRONIZATION
+    // =========================================================================
+    let currentStep = 0; // 0..34
+    let isPlaying = false;
+    let playTimer = null;
+    let pillElements = [];
+    let stageTabElements = [];
+
+    const SPEED_SETTINGS = {
+      1: { label: 'Slow',   duration: 680, pause: 340 },
+      2: { label: 'Normal', duration: 380, pause: 190 },
+      3: { label: 'Fast',   duration: 200, pause: 95 }
+    };
+    let speedLevel = 2;
+
+    const stageTabsEl = document.getElementById('stage-tabs');
+    const moveStripEl = document.getElementById('move-strip');
+    const btnPlay = document.getElementById('btn-play');
+    const iconPlay = document.getElementById('icon-play');
+    const iconPause = document.getElementById('icon-pause');
+    const labelPlay = document.getElementById('label-play');
+    const btnPrev = document.getElementById('btn-prev');
+    const btnNext = document.getElementById('btn-next');
+    const btnReset = document.getElementById('btn-reset');
+    const speedSlider = document.getElementById('speed-slider');
+    const speedLabel = document.getElementById('speed-label');
+    const solvedBanner = document.getElementById('solved-banner');
+    const gripPill = document.getElementById('grip-pill');
+
+    const calloutBadge = document.getElementById('callout-badge');
+    const calloutStage = document.getElementById('callout-stage');
+    const calloutStepCount = document.getElementById('callout-step-count');
+    const calloutAction = document.getElementById('callout-action');
+    const calloutNote = document.getElementById('callout-note');
+
+    function renderStageTabsAndMoveStrip() {
+      stageTabsEl.innerHTML = '';
+      stageTabElements = [];
+      moveStripEl.innerHTML = '';
+      pillElements = [];
+
+      let globalIdx = 0;
+
+      STAGES.forEach((stage) => {
+        // Stage navigation tab
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className =
+          'px-3 py-2 rounded-xl text-xs font-semibold border transition-all text-left flex items-center justify-between gap-2 cursor-pointer';
+        tab.innerHTML = `
+          <span class="truncate">${stage.shortTitle}</span>
+          <span class="font-mono-code text-[10px] opacity-75 shrink-0">${stage.moves.length}m</span>
+        `;
+        tab.addEventListener('click', () => jumpToStep(stage.startStep));
+        stageTabsEl.appendChild(tab);
+        stageTabElements.push({ el: tab, stage });
+
+        // Move group in side panel
+        const group = document.createElement('div');
+        group.className = 'flex flex-col gap-2';
+
+        const header = document.createElement('div');
+        header.innerHTML = `<span class="text-xs font-bold ${stage.colorClass}">${stage.fullTitle}</span>`;
+        group.appendChild(header);
+
+        const row = document.createElement('div');
+        row.className = 'flex flex-wrap gap-1.5';
+
+        stage.moves.forEach((move) => {
+          const stepNum = globalIdx + 1;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = move;
+          btn.className =
+            'font-mono-code text-xs font-bold min-w-[36px] h-8 px-2 rounded-xl border transition-all cursor-pointer active:scale-95';
+          btn.addEventListener('click', () => jumpToStep(stepNum));
+          row.appendChild(btn);
+          pillElements.push(btn);
+          globalIdx++;
+        });
+
+        group.appendChild(row);
+        moveStripEl.appendChild(group);
+      });
+    }
+
+    function updateUI() {
+      // Play / Pause button
+      if (isPlaying) {
+        iconPlay.classList.add('hidden');
+        iconPause.classList.remove('hidden');
+        labelPlay.textContent = 'Pause';
+      } else {
+        iconPlay.classList.remove('hidden');
+        iconPause.classList.add('hidden');
+        labelPlay.textContent = currentStep === STEPS.length ? 'Replay' : 'Play';
+      }
+
+      btnPrev.disabled = currentStep === 0 || Boolean(activeAnim);
+      btnNext.disabled = currentStep === STEPS.length || Boolean(activeAnim);
+
+      // Active stage calculation
+      const activeStageObj =
+        currentStep === 0
+          ? STAGES[0]
+          : STAGES.find((st) => st.id === STEPS[Math.min(currentStep - 1, STEPS.length - 1)].stageId);
+
+      gripPill.textContent = `Grip: ${activeStageObj.grip}`;
+
+      stageTabElements.forEach(({ el, stage }) => {
+        el.classList.remove(
+          'bg-amber-400/15', 'border-amber-400/60', 'text-amber-200',
+          'bg-emerald-500/10', 'border-emerald-500/40', 'text-emerald-300',
+          'bg-slate-900/80', 'border-slate-800', 'text-slate-400', 'hover:text-white'
+        );
+
+        if (currentStep >= stage.endStep) {
+          el.classList.add('bg-emerald-500/10', 'border-emerald-500/40', 'text-emerald-300');
+        } else if (stage.id === activeStageObj.id) {
+          el.classList.add('bg-amber-400/15', 'border-amber-400/60', 'text-amber-200');
+        } else {
+          el.classList.add('bg-slate-900/80', 'border-slate-800', 'text-slate-400', 'hover:text-white');
+        }
+      });
+
+      // Move pills
+      pillElements.forEach((btn, idx) => {
+        const stepNum = idx + 1;
+        btn.classList.remove(
+          'bg-amber-400', 'text-slate-950', 'border-amber-300', 'shadow-md', 'shadow-amber-400/25',
+          'bg-emerald-500/15', 'text-emerald-300', 'border-emerald-500/40',
+          'bg-slate-800/80', 'text-slate-300', 'border-slate-700/80', 'hover:bg-slate-700'
+        );
+
+        if (stepNum === currentStep) {
+          btn.classList.add('bg-amber-400', 'text-slate-950', 'border-amber-300', 'shadow-md', 'shadow-amber-400/25');
+        } else if (stepNum < currentStep) {
+          btn.classList.add('bg-emerald-500/15', 'text-emerald-300', 'border-emerald-500/40');
+        } else {
+          btn.classList.add('bg-slate-800/80', 'text-slate-300', 'border-slate-700/80', 'hover:bg-slate-700');
+        }
+      });
+
+      // Callout card
+      calloutStepCount.textContent = `${currentStep} / ${STEPS.length}`;
+      if (currentStep === 0) {
+        calloutBadge.textContent = '•';
+        calloutBadge.className = 'w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-slate-800/90 border border-slate-700 flex items-center justify-center font-mono-code text-xl sm:text-2xl font-bold text-amber-300 shrink-0 shadow-inner';
+        calloutStage.textContent = 'Starting Position — Yellow Cross';
+        calloutStage.className = 'text-[11px] font-bold uppercase tracking-wider text-sky-400';
+        calloutAction.textContent = 'Hold Red in Front, Blue on Right, Yellow on Top';
+        calloutNote.textContent = 'Press Play or Next to walk through Sune, T-Perm, and Ua-Perm to a 100% solved cube.';
+      } else {
+        const s = STEPS[currentStep - 1];
+        calloutBadge.textContent = s.move;
+        calloutBadge.className = 'w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-amber-400/20 border border-amber-400/60 flex items-center justify-center font-mono-code text-xl sm:text-2xl font-bold text-amber-300 shrink-0 shadow-inner';
+        calloutStage.textContent = s.stageTitle;
+        calloutStage.className = `text-[11px] font-bold uppercase tracking-wider ${s.colorClass}`;
+        calloutAction.textContent = `${s.move} — ${s.description}`;
+        calloutNote.textContent = s.stageResult;
+      }
+
+      // Solved celebration badge
+      if (currentStep === STEPS.length && !activeAnim) {
+        solvedBanner.classList.remove('hidden');
+      } else {
+        solvedBanner.classList.add('hidden');
+      }
+    }
+
+    function stopPlayback() {
+      isPlaying = false;
+      if (playTimer) {
+        clearTimeout(playTimer);
+        playTimer = null;
+      }
+      updateUI();
+    }
+
+    function stepForward() {
+      if (activeAnim || currentStep >= STEPS.length) return;
+      const move = STEPS[currentStep].move;
+      currentStep++;
+      updateUI();
+
+      const cfg = SPEED_SETTINGS[speedLevel];
+      animateMove(move, cfg.duration, () => {
+        hideTurnArrow();
+        updateUI();
+        if (isPlaying) {
+          if (currentStep < STEPS.length) {
+            playTimer = setTimeout(() => stepForward(), cfg.pause);
+          } else {
+            stopPlayback();
+          }
+        }
+      });
+    }
+
+    function stepBackward() {
+      if (activeAnim || currentStep <= 0) return;
+      stopPlayback();
+      const prevMove = STEPS[currentStep - 1].move;
+      const inv = INVERSE_MOVE[prevMove];
+      currentStep--;
+      updateUI();
+
+      animateMove(inv, SPEED_SETTINGS[speedLevel].duration, () => {
+        hideTurnArrow();
+        updateUI();
+      });
+    }
+
+    function resetCube() {
+      stopPlayback();
+      activeAnim = null;
+      hideTurnArrow();
+      pivot.rotation.set(0, 0, 0);
+      setupStartingState();
+      currentStep = 0;
+      updateUI();
+    }
+
+    function jumpToStep(targetStep) {
+      if (activeAnim) return;
+      stopPlayback();
+      hideTurnArrow();
+      setupStartingState();
+      for (let i = 0; i < targetStep; i++) {
+        applyMoveInstant(STEPS[i].move);
+      }
+      currentStep = targetStep;
+      updateUI();
+    }
+
+    // =========================================================================
+    // 8. EVENT LISTENERS
+    // =========================================================================
+    btnPlay.addEventListener('click', () => {
+      if (isPlaying) {
+        stopPlayback();
+        return;
+      }
+      if (currentStep === STEPS.length) {
+        resetCube();
+      }
+      isPlaying = true;
+      updateUI();
+      stepForward();
+    });
+
+    btnNext.addEventListener('click', () => {
+      stopPlayback();
+      stepForward();
+    });
+
+    btnPrev.addEventListener('click', () => {
+      stepBackward();
+    });
+
+    btnReset.addEventListener('click', () => {
+      resetCube();
+    });
+
+    speedSlider.addEventListener('input', (e) => {
+      speedLevel = parseInt(e.target.value, 10);
+      speedLabel.textContent = SPEED_SETTINGS[speedLevel].label;
+    });
+
+    // Camera presets
+    document.getElementById('btn-cam-default').addEventListener('click', () => {
+      camera.position.copy(CAM_PRESETS.default);
+      controls.target.set(0, 0, 0);
+      controls.update();
+    });
+    document.getElementById('btn-cam-top').addEventListener('click', () => {
+      camera.position.copy(CAM_PRESETS.top);
+      controls.target.set(0, 0, 0);
+      controls.update();
+    });
+    document.getElementById('btn-cam-photo1').addEventListener('click', () => {
+      camera.position.copy(CAM_PRESETS.photo1);
+      controls.target.set(0, 0, 0);
+      controls.update();
+    });
+    document.getElementById('btn-cam-photo2').addEventListener('click', () => {
+      camera.position.copy(CAM_PRESETS.photo2);
+      controls.target.set(0, 0, 0);
+      controls.update();
+    });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        btnPlay.click();
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        btnNext.click();
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        btnPrev.click();
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        resetCube();
+      }
+    });
+
+    function handleResize() {
+      const w = container.clientWidth;
+      const h = Math.max(container.clientHeight, 1);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    }
+    window.addEventListener('resize', handleResize);
+
+    // =========================================================================
+    // 9. ANIMATION LOOP
+    // =========================================================================
+    function animate(now) {
+      requestAnimationFrame(animate);
+
+      if (activeAnim) {
+        const elapsed = now - activeAnim.startTime;
+        const t = Math.min(elapsed / activeAnim.duration, 1);
+        const eased = easeInOutCubic(t);
+
+        pivot.rotation[activeAnim.axis] = activeAnim.targetAngle * eased;
+
+        if (t >= 1) {
+          pivot.rotation[activeAnim.axis] = activeAnim.targetAngle;
+          pivot.updateMatrixWorld();
+
+          activeAnim.layerCubies.forEach((c) => {
+            cubeGroup.attach(c);
+            snapCubieTransform(c);
+          });
+          pivot.rotation.set(0, 0, 0);
+
+          const done = activeAnim.onComplete;
+          activeAnim = null;
+          if (done) done();
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.onload = () => {
+      setupStartingState();
+      renderStageTabsAndMoveStrip();
+      updateUI();
+      handleResize();
+      requestAnimationFrame(animate);
+    };
+  </script>
+</body>
+</html>

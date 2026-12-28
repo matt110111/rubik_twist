@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#0f172a"/>
+  <g transform="translate(64 64) scale(0.86)">
+    <!-- Top face (Yellow) -->
+    <polygon points="0,-54 47,-27 0,0 -47,-27" fill="#ffd500" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
+    <!-- Left face (Red) -->
+    <polygon points="-47,-27 0,0 0,54 -47,27" fill="#e11d48" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
+    <!-- Right face (Blue) -->
+    <polygon points="47,-27 47,27 0,54 0,0" fill="#2563eb" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
+    <!-- Subtle inner grid lines -->
+    <g stroke="#0f172a" stroke-width="3.5" stroke-linecap="round" opacity="0.85">
+      <line x1="-31" y1="-18" x2="16" y2="-45"/>
+      <line x1="-16" y1="-9" x2="31" y2="-36"/>
+      <line x1="31" y1="-18" x2="-16" y2="-45"/>
+      <line x1="16" y1="-9" x2="-31" y2="-36"/>
+      <line x1="-31" y1="-18" x2="-31" y2="36"/>
+      <line x1="-16" y1="-9" x2="-16" y2="45"/>
+      <line x1="-47" y1="-9" x2="0" y2="18"/>
+      <line x1="-47" y1="9" x2="0" y2="36"/>
+      <line x1="31" y1="-18" x2="31" y2="36"/>
+      <line x1="16" y1="-9" x2="16" y2="45"/>
+      <line x1="47" y1="-9" x2="0" y2="18"/>
+      <line x1="47" y1="9" x2="0" y2="36"/>
+    </g>
+  </g>
+</svg>
