@@ -112,38 +112,47 @@ export function getPhotoSamplePoints(photoNumber, vertices) {
   return points;
 }
 
-// Sample the median RGB inside a small square patch centered at (x, y) on ImageData.
-// Using the median suppresses specular glare / black bevel edges far better than mean!
-export function samplePatchMedianRGB(imageData, x, y, radius = 6) {
+// Sample clean sticker RGB inside a circular patch centered at (x, y) on ImageData.
+// Discards the darkest 25% of pixels (removes black gaps, shadows, and printed center logos like GAN!)
+// and the brightest 10% (removes glossy window glare), then takes the median of the clean pixels.
+export function samplePatchMedianRGB(imageData, x, y, radius = 6, { isCenter = false } = {}) {
   const { data, width, height } = imageData;
-  const rInt = Math.max(2, Math.round(radius));
+  const rInt = Math.max(3, Math.round(isCenter ? radius * 1.4 : radius));
   const cx = Math.round(x);
   const cy = Math.round(y);
 
-  const rs = [];
-  const gs = [];
-  const bs = [];
-
+  const pixels = [];
+  const rSq = rInt * rInt;
   const yMin = Math.max(0, cy - rInt);
   const yMax = Math.min(height - 1, cy + rInt);
   const xMin = Math.max(0, cx - rInt);
   const xMax = Math.min(width - 1, cx + rInt);
 
-  const step = rInt > 9 ? 2 : 1;
+  const step = rInt > 10 ? 2 : 1;
   for (let py = yMin; py <= yMax; py += step) {
+    const dy = py - cy;
     for (let px = xMin; px <= xMax; px += step) {
+      const dx = px - cx;
+      if (dx * dx + dy * dy > rSq) continue;
       const idx = (py * width + px) * 4;
-      rs.push(data[idx]);
-      gs.push(data[idx + 1]);
-      bs.push(data[idx + 2]);
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      pixels.push({ r, g, b, lum });
     }
   }
 
-  if (rs.length === 0) return [128, 128, 128];
+  if (pixels.length === 0) return [128, 128, 128];
 
-  rs.sort((a, b) => a - b);
-  gs.sort((a, b) => a - b);
-  bs.sort((a, b) => a - b);
+  pixels.sort((a, b) => a.lum - b.lum);
+  const lo = Math.floor(pixels.length * (isCenter ? 0.38 : 0.22));
+  const hi = Math.max(lo + 1, Math.ceil(pixels.length * 0.9));
+  const clean = pixels.slice(lo, hi);
+
+  const rs = clean.map((p) => p.r).sort((a, b) => a - b);
+  const gs = clean.map((p) => p.g).sort((a, b) => a - b);
+  const bs = clean.map((p) => p.b).sort((a, b) => a - b);
   const mid = rs.length >> 1;
   return [rs[mid], gs[mid], bs[mid]];
 }
@@ -157,7 +166,7 @@ export function samplePhotoStickers(imageData, photoNumber, vertices) {
     row: pt.row,
     col: pt.col,
     isCenter: pt.isCenter,
-    rgb: samplePatchMedianRGB(imageData, pt.x, pt.y, pt.radius)
+    rgb: samplePatchMedianRGB(imageData, pt.x, pt.y, pt.radius, { isCenter: pt.isCenter })
   }));
 }
 

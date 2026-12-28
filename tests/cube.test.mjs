@@ -192,6 +192,40 @@ test('classifyAllStickers recovers heavily shadowed side faces (window on top)',
 
   const res = classifyAllStickers(samples);
   assert.equal(res.facelets, target);
+  // Canonical vivid display colors must be assigned uniquely across all 6 faces
+  const colorNames = Object.values(res.faceColors).map((c) => c.name).sort();
+  assert.deepEqual(colorNames, ['Blue', 'Green', 'Orange', 'Red', 'White', 'Yellow']);
+  assert.equal(res.faceColors.U.hex, '#ffd500');
+  assert.equal(res.faceColors.D.hex, '#f8fafc');
+  assert.equal(res.faceColors.R.hex, '#2563eb');
+});
+
+test('classifyAllStickers maps warm-lit GAN cube centers to crisp canonical colors', () => {
+  // Approximates the real uploaded photos: U=Yellow, F=Orange, R=Shadowed Blue, D=Warm White, L=Green, B=Red
+  const photoPalette = {
+    U: [232, 212, 72],
+    F: [204, 100, 56],
+    R: [36, 56, 86],
+    D: [218, 190, 152],
+    L: [110, 158, 74],
+    B: [195, 76, 82]
+  };
+  const samples = [];
+  const faces = ['U', 'R', 'F', 'D', 'L', 'B'];
+  for (let fi = 0; fi < 6; fi++) {
+    const rgb = photoPalette[faces[fi]];
+    for (let s = 0; s < 9; s++) {
+      samples.push({ index: fi * 9 + s, rgb });
+    }
+  }
+  const res = classifyAllStickers(samples);
+  assert.equal(res.faceColors.U.name, 'Yellow');
+  assert.equal(res.faceColors.F.name, 'Orange');
+  assert.equal(res.faceColors.R.name, 'Blue');
+  assert.equal(res.faceColors.D.name, 'White');
+  assert.equal(res.faceColors.L.name, 'Green');
+  assert.equal(res.faceColors.B.name, 'Red');
+  assert.equal(res.facelets, SOLVED_STRING);
 });
 
 test('analyzeFrameReadiness detects steady distinct cube and rejects duplicate P1 corner for P2', () => {

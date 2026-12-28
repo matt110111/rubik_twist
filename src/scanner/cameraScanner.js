@@ -608,6 +608,7 @@ export class CameraScanner {
 
     this.photos[photoNumber] = {
       dataUrl: canvas.toDataURL('image/jpeg', 0.86),
+      annotatedUrl: this.buildAnnotatedUrl(canvas, photoNumber, vertices, samples),
       canvas,
       width: snapW,
       height: snapH,
@@ -714,6 +715,16 @@ export class CameraScanner {
     }
   }
 
+  buildAnnotatedUrl(srcCanvas, photoNumber, vertices, samples) {
+    const out = document.createElement('canvas');
+    out.width = srcCanvas.width;
+    out.height = srcCanvas.height;
+    const ctx = out.getContext('2d');
+    ctx.drawImage(srcCanvas, 0, 0);
+    this._drawHexGuide(ctx, photoNumber, vertices, samples.map((s) => s.rgb), false);
+    return out.toDataURL('image/jpeg', 0.82);
+  }
+
   closeCalibration(commit) {
     if (!this.calState) return;
     const state = this.calState;
@@ -729,6 +740,7 @@ export class CameraScanner {
 
     this.photos[state.photoNumber] = {
       dataUrl: state.canvas.toDataURL('image/jpeg', 0.86),
+      annotatedUrl: this.buildAnnotatedUrl(state.canvas, state.photoNumber, state.vertices, samples),
       canvas: state.canvas,
       width: state.canvasW,
       height: state.canvasH,

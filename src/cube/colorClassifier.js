@@ -60,26 +60,100 @@ function normalizeStickerRGB(rgb) {
   ];
 }
 
+// Canonical high-contrast Rubik's Cube palette used for:
+// 1) Globally optimal 1-to-1 center color identification (via 6! = 720 permutations)
+// 2) Crisp, unmistakable UI display colors in the 2D net & 3D cube (never muddy shadow-gray!)
+export const CANONICAL_COLORS = [
+  { key: 'yellow', name: 'Yellow', hex: '#ffd500', int: 0xffd500, short: 'Y', rgb: [248, 214, 18]  },
+  { key: 'white',  name: 'White',  hex: '#f8fafc', int: 0xf8fafc, short: 'W', rgb: [242, 240, 235] },
+  { key: 'red',    name: 'Red',    hex: '#e11d48', int: 0xe11d48, short: 'R', rgb: [215, 38, 52]   },
+  { key: 'orange', name: 'Orange', hex: '#f97316', int: 0xf97316, short: 'O', rgb: [244, 118, 32]  },
+  { key: 'blue',   name: 'Blue',   hex: '#2563eb', int: 0x2563eb, short: 'B', rgb: [30, 92, 224]   },
+  { key: 'green',  name: 'Green',  hex: '#16a34a', int: 0x16a34a, short: 'G', rgb: [28, 168, 72]   }
+];
+
+const CANONICAL_LABS = CANONICAL_COLORS.map((c) => rgbToLab(c.rgb));
+
+function permute(arr) {
+  if (arr.length <= 1) return [arr];
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    const rest = arr.slice(0, i).concat(arr.slice(i + 1));
+    for (const p of permute(rest)) out.push([arr[i], ...p]);
+  }
+  return out;
+}
+
+const ALL_6_PERMS = permute([0, 1, 2, 3, 4, 5]);
+
+// Compute distance between a sampled RGB (after shadow boost) and a canonical Rubik's color.
+// Warm indoor lighting makes White slightly peachy/yellowish, so we judge White carefully
+// by low saturation/chroma + high brightness relative to the other 5 centers.
+function centerMatchCost(lab, canonIdx, avgL) {
+  const cLab = CANONICAL_LABS[canonIdx];
+  const chroma = Math.hypot(lab[1], lab[2]);
+  if (canonIdx === 1) {
+    // White: prefer low chroma and high lightness; heavily penalize strongly saturated colors
+    return chroma * 1.6 + Math.max(0, avgL - lab[0]) * 1.1;
+  }
+  if (canonIdx === 0) {
+    // Yellow: needs clear yellow chromaticity (high +b*, moderate a*), penalize low chroma (White)
+    return labDistance(lab, cLab, 0.35) + (chroma < 22 ? 40 : 0);
+  }
+  return labDistance(lab, cLab, 0.32);
+}
+
+// Globally optimal 1-to-1 mapping from the 6 faces' center Labs to the 6 canonical Rubik's colors!
+export function matchCentersToCanonical(anchorLabs) {
+  const avgL = FACE_ORDER.reduce((sum, f) => sum + anchorLabs[f][0], 0) / 6;
+  let bestPerm = ALL_6_PERMS[0];
+  let bestCost = Infinity;
+
+  for (const perm of ALL_6_PERMS) {
+    let cost = 0;
+    for (let i = 0; i < 6; i++) {
+      cost += centerMatchCost(anchorLabs[FACE_ORDER[i]], perm[i], avgL);
+      if (cost >= bestCost) break;
+    }
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestPerm = perm;
+    }
+  }
+
+  const faceColors = {};
+  for (let i = 0; i < 6; i++) {
+    const c = CANONICAL_COLORS[bestPerm[i]];
+    faceColors[FACE_ORDER[i]] = {
+      name: c.name,
+      hex: c.hex,
+      int: c.int,
+      short: c.short
+    };
+  }
+  return faceColors;
+}
+
 // Given 54 sampled stickers from Photo 1 + Photo 2 (array of { index, rgb }),
 // classify every sticker into one of the 6 center faces ('U', 'R', 'F', 'D', 'L', 'B').
-// Uses center-anchored assignment followed by a balanced min-cost refinement so each
-// color naturally leans toward 9 stickers when lighting makes two shades borderline (e.g. red vs orange).
+// Uses center-anchored assignment + globally optimal 1-to-1 canonical color matching
+// so the 2D net and 3D cube always show crisp, unmistakable Rubik's colors!
 export function classifyAllStickers(samples) {
   const byIndex = new Map();
   for (const s of samples) {
     byIndex.set(s.index, s);
   }
 
-  // Build 6 center anchor Lab vectors
+  // Build 6 center anchor Lab vectors (with shadow-lift normalization)
   const anchors = {};
-  const anchorHex = {};
+  const rawAnchorLabs = {};
   for (const f of FACE_ORDER) {
     const center = byIndex.get(CENTER_INDEX[f]);
     if (!center) {
       throw new Error(`Missing center sticker for face ${f}`);
     }
+    rawAnchorLabs[f] = rgbToLab(center.rgb);
     anchors[f] = rgbToLab(normalizeStickerRGB(center.rgb));
-    anchorHex[f] = rgbToHex(center.rgb);
   }
 
   // Compute distance matrix for the 48 non-center stickers
@@ -98,7 +172,6 @@ export function classifyAllStickers(samples) {
 
   // Greedy balanced assignment by confidence margin (2nd closest - closest).
   // Assigns the most unambiguous stickers first, filling each face up to 8 non-center slots!
-  // This automatically fixes borderline Red/Orange or White/Yellow shadows without hiding genuine errors.
   const result = new Array(54);
   const used = {};
   for (const f of FACE_ORDER) {
@@ -136,15 +209,9 @@ export function classifyAllStickers(samples) {
     used[bestFace]++;
   }
 
-  // Compute average color per assigned face for realistic preview swatches
-  const faceColorStats = {};
-  for (const f of FACE_ORDER) {
-    faceColorStats[f] = {
-      name: guessColorName(anchors[f]),
-      hex: anchorHex[f],
-      int: parseInt(anchorHex[f].slice(1), 16)
-    };
-  }
+  // Match the 6 centers to crisp canonical display colors (Yellow, White, Red, Orange, Blue, Green)
+  // using the shadow-lifted anchors so dimly lit side faces still classify with true hue!
+  const faceColorStats = matchCentersToCanonical(anchors);
 
   // Confidence metric: fraction of stickers where balanced assignment matched raw nearest
   let matches = 0;

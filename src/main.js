@@ -143,8 +143,8 @@ function updatePhotoSlots(photos, activePhoto) {
 
   if (bothReady) {
     photoPreviewCard.classList.remove('hidden');
-    reviewImg1.src = photos[1].dataUrl;
-    reviewImg2.src = photos[2].dataUrl;
+    reviewImg1.src = photos[1].annotatedUrl || photos[1].dataUrl;
+    reviewImg2.src = photos[2].annotatedUrl || photos[2].dataUrl;
   } else {
     photoPreviewCard.classList.add('hidden');
   }
@@ -527,6 +527,18 @@ function init() {
     scanner.openCalibration(1);
   });
   btnAdjustP2.addEventListener('click', () => {
+    switchView('scan');
+    scanner.openCalibration(2);
+  });
+  reviewImg1.style.cursor = 'pointer';
+  reviewImg2.style.cursor = 'pointer';
+  reviewImg1.addEventListener('click', () => {
+    if (!scanner.photos[1]) return;
+    switchView('scan');
+    scanner.openCalibration(1);
+  });
+  reviewImg2.addEventListener('click', () => {
+    if (!scanner.photos[2]) return;
     switchView('scan');
     scanner.openCalibration(2);
   });
