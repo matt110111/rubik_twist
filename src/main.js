@@ -155,15 +155,20 @@ function processTwoPhotosIntoReview() {
   const p2 = scanner.photos[2];
   if (!p1 || !p2) return;
 
-  const allSamples = [...p1.samples, ...p2.samples];
-  const classified = classifyAllStickers(allSamples);
+  try {
+    const allSamples = [...p1.samples, ...p2.samples];
+    const classified = classifyAllStickers(allSamples);
 
-  state.facelets = classified.facelets;
-  state.colorMeta = classified.faceColors;
-  state.presetSolution = null;
-  state.hasReviewData = true;
-  updateNavAvailability();
-  switchView('review');
+    state.facelets = classified.facelets;
+    state.colorMeta = classified.faceColors;
+    state.presetSolution = null;
+    state.hasReviewData = true;
+    updateNavAvailability();
+    switchView('review');
+  } catch (err) {
+    showEngineToast(`Scan error: ${err.message}`);
+    setTimeout(() => hideEngineToast(), 3000);
+  }
 }
 
 // ===========================================================================
@@ -486,6 +491,7 @@ function init() {
     scanner.openCalibration(2);
   });
   btnGoReview.addEventListener('click', processTwoPhotosIntoReview);
+  document.getElementById('btn-ready-review')?.addEventListener('click', processTwoPhotosIntoReview);
 
   document.getElementById('btn-manual-input').addEventListener('click', () => {
     state.facelets = SOLVED_STRING;

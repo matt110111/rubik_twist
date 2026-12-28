@@ -162,6 +162,38 @@ test('classifyAllStickers recovers exact state under warm tint & shadow variatio
   assert.equal(res.confidence, 1);
 });
 
+test('classifyAllStickers recovers heavily shadowed side faces (window on top)', () => {
+  const truePalette = {
+    U: [250, 218, 22],  // Bright Yellow top
+    D: [244, 245, 248], // White
+    F: [210, 32, 48],   // Shadowed Red front-left
+    B: [240, 120, 28],  // Orange
+    R: [28, 86, 225],   // Very dark shadowed Blue front-right
+    L: [24, 158, 72]    // Green
+  };
+
+  const target = getDemoScramble();
+  const faceShade = { U: 1.0, D: 0.9, F: 0.48, B: 0.72, R: 0.36, L: 0.58 };
+  const samples = [];
+  for (let i = 0; i < 54; i++) {
+    const faceIdx = Math.floor(i / 9);
+    const faceLetter = ['U', 'R', 'F', 'D', 'L', 'B'][faceIdx];
+    const base = truePalette[target[i]];
+    const shade = faceShade[faceLetter];
+    samples.push({
+      index: i,
+      rgb: [
+        Math.round(base[0] * shade),
+        Math.round(base[1] * shade),
+        Math.round(base[2] * shade)
+      ]
+    });
+  }
+
+  const res = classifyAllStickers(samples);
+  assert.equal(res.facelets, target);
+});
+
 test('analyzeFrameReadiness detects steady distinct cube and rejects duplicate P1 corner for P2', () => {
   const u = [245, 210, 15];
   const f = [215, 30, 50];

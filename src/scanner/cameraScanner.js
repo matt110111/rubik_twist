@@ -102,12 +102,16 @@ export class CameraScanner {
 
     this.autoCapture = true;
     this.activePhoto = 1; // 1 or 2
-    this.photos = { 1: null, 2: null }; // { dataUrl, imgCanvas, width, height, vertices, samples }
+    this.hexScale = 0.28; // Adjustable hexagon radius fraction of min(width, height)
+    this.photos = { 1: null, 2: null }; // { dataUrl, canvas, width, height, vertices, samples }
     this.prevRGBs = null;
     this.lastSampleTime = 0;
     this.holdStartTime = null;
     this.cooldownUntil = 0;
     this.latestDots = null;
+    this.pinchDist = null;
+    this.readyBanner = document.getElementById('ready-banner');
+    this.gridSizeSlider = document.getElementById('grid-size-slider');
 
     // Calibration editing state
     this.calState = null;
@@ -141,21 +145,78 @@ export class CameraScanner {
     document.getElementById('input-photo-upload').addEventListener('change', handleUpload);
     document.getElementById('input-photo-fallback').addEventListener('change', handleUpload);
 
+    // Grid size slider + buttons
+    const setScale = (val) => {
+      const clamped = Math.max(18, Math.min(42, Math.round(val)));
+      this.hexScale = clamped / 100;
+      if (this.gridSizeSlider) this.gridSizeSlider.value = String(clamped);
+      this.prevRGBs = null;
+      this.holdStartTime = null;
+      this._setProgress(0);
+    };
+    this.gridSizeSlider?.addEventListener('input', (e) => setScale(Number(e.target.value)));
+    document.getElementById('btn-grid-smaller')?.addEventListener('click', () => setScale(this.hexScale * 100 - 2));
+    document.getElementById('btn-grid-larger')?.addEventListener('click', () => setScale(this.hexScale * 100 + 2));
+
+    // Pinch-to-resize the hexagon guide directly on the viewfinder
+    this.stage.addEventListener('touchstart', (e) => {
+      if (this.calState || e.touches.length !== 2) return;
+      this.pinchDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }, { passive: true });
+    this.stage.addEventListener('touchmove', (e) => {
+      if (this.calState || e.touches.length !== 2 || !this.pinchDist) return;
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const ratio = dist / this.pinchDist;
+      this.pinchDist = dist;
+      setScale(this.hexScale * 100 * ratio);
+    }, { passive: true });
+    this.stage.addEventListener('touchend', () => { this.pinchDist = null; }, { passive: true });
+
     // Calibration controls
-    this.btnCalCancel.addEventListener('click', () => this.closeCalibration(false));
+    this.btnCalCancel.addEventListener('click', () => {
+      const targetNum = this.calState?.photoNumber;
+      this.closeCalibration(false);
+      if (targetNum === 1 || targetNum === 2) {
+        this.photos[targetNum] = null;
+        this.setTargetPhoto(targetNum);
+      }
+    });
     this.btnCalReset.addEventListener('click', () => {
       if (!this.calState) return;
-      this.calState.vertices = createDefaultHexVertices(this.calState.canvasW, this.calState.canvasH, 0.34);
+      this.calState.vertices = createDefaultHexVertices(this.calState.canvasW, this.calState.canvasH, this.hexScale);
       this._drawCalibration();
     });
     this.btnCalDone.addEventListener('click', () => this.closeCalibration(true));
 
-    // Dragging corner vertices on calibration canvas
+    // Dragging corner vertices on calibration canvas with exact object-fit: contain coordinate mapping
     const getPos = (e) => {
       const rect = this.calCanvas.getBoundingClientRect();
+      const cw = this.calCanvas.width;
+      const ch = this.calCanvas.height;
+      const canvasRatio = cw / Math.max(ch, 1);
+      const boxRatio = rect.width / Math.max(rect.height, 1);
+
+      let drawW = rect.width;
+      let drawH = rect.height;
+      let offsetX = 0;
+      let offsetY = 0;
+      if (canvasRatio > boxRatio) {
+        drawH = rect.width / canvasRatio;
+        offsetY = (rect.height - drawH) / 2;
+      } else {
+        drawW = rect.height * canvasRatio;
+        offsetX = (rect.width - drawW) / 2;
+      }
+
       return {
-        x: ((e.clientX - rect.left) / Math.max(rect.width, 1)) * this.calCanvas.width,
-        y: ((e.clientY - rect.top) / Math.max(rect.height, 1)) * this.calCanvas.height
+        x: ((e.clientX - rect.left - offsetX) / Math.max(drawW, 1)) * cw,
+        y: ((e.clientY - rect.top - offsetY) / Math.max(drawH, 1)) * ch
       };
     };
 
@@ -286,6 +347,9 @@ export class CameraScanner {
   }
 
   _updateShotHud() {
+    const bothDone = Boolean(this.photos[1] && this.photos[2]);
+    this.readyBanner?.classList.toggle('hidden', !bothDone);
+
     if (this.activePhoto === 1) {
       this.shotNumEl.textContent = 'Photo 1 / 2';
       this.shotFacesEl.textContent = 'Top (U) • Front-Left (F) • Front-Right (R)';
@@ -339,7 +403,7 @@ export class CameraScanner {
     const ctx = this.overlayCtx;
     ctx.clearRect(0, 0, w, h);
 
-    const vertices = createDefaultHexVertices(w, h, 0.34);
+    const vertices = createDefaultHexVertices(w, h, this.hexScale);
 
     // Sample video frame at ~10 fps for auto-capture readiness & live dot previews
     if (
@@ -360,7 +424,7 @@ export class CameraScanner {
       this.workCtx.drawImage(this.video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, sampleW, sampleH);
 
       const imageData = this.workCtx.getImageData(0, 0, sampleW, sampleH);
-      const scaledVerts = createDefaultHexVertices(sampleW, sampleH, 0.34);
+      const scaledVerts = createDefaultHexVertices(sampleW, sampleH, this.hexScale);
       const samples = samplePhotoStickers(imageData, this.activePhoto, scaledVerts);
       const rgbs = samples.map((s) => s.rgb);
       this.latestDots = rgbs;
@@ -537,7 +601,7 @@ export class CameraScanner {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(this.video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, snapW, snapH);
 
-    const vertices = createDefaultHexVertices(snapW, snapH, 0.34);
+    const vertices = createDefaultHexVertices(snapW, snapH, this.hexScale);
     const photoNumber = this.activePhoto;
     const imageData = ctx.getImageData(0, 0, snapW, snapH);
     const samples = samplePhotoStickers(imageData, photoNumber, vertices);
@@ -566,6 +630,7 @@ export class CameraScanner {
       );
       this.onPhotosChanged(this.photos, this.activePhoto);
     } else {
+      this._updateShotHud();
       this._setStatus('Both photos captured!', true);
       this.onPhotosChanged(this.photos, this.activePhoto);
       this.onBothCaptured();
@@ -588,7 +653,7 @@ export class CameraScanner {
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         ctx.drawImage(img, 0, 0, cw, ch);
 
-        const vertices = createDefaultHexVertices(cw, ch, 0.34);
+        const vertices = createDefaultHexVertices(cw, ch, this.hexScale);
         this.openCalibrationForBuffer(photoNumber, canvas, vertices, true);
       };
       img.src = String(reader.result);
@@ -675,6 +740,7 @@ export class CameraScanner {
       this.activePhoto = 2;
       this._updateShotHud();
     }
+    this._updateShotHud();
     this.onPhotosChanged(this.photos, this.activePhoto);
     if (this.photos[1] && this.photos[2]) {
       this.onBothCaptured();

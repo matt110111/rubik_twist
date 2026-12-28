@@ -38,12 +38,26 @@ export function rgbToLab([r8, g8, b8]) {
 }
 
 // Weighted Lab distance emphasizing chromaticity (a*, b*) over brightness (L*)
-// so a shadowed Red still beats an illuminated Orange, while White vs Yellow still separates cleanly.
-export function labDistance(a, b, lightnessWeight = 0.55) {
+// so a shadowed Red/Blue still matches its brightly-lit counterpart across faces,
+// while White vs Yellow still separates cleanly via b* chromaticity.
+export function labDistance(a, b, lightnessWeight = 0.30) {
   const dL = (a[0] - b[0]) * lightnessWeight;
   const da = a[1] - b[1];
   const db = a[2] - b[2];
   return Math.sqrt(dL * dL + da * da + db * db);
+}
+
+// Per-face lighting normalization: brightens deeply shadowed stickers gently in linear RGB
+// before Lab conversion so side faces away from a window stay distinguishable.
+function normalizeStickerRGB(rgb) {
+  const maxC = Math.max(rgb[0], rgb[1], rgb[2], 1);
+  if (maxC >= 120) return rgb;
+  const gain = Math.min(2.2, 145 / maxC);
+  return [
+    Math.min(255, rgb[0] * gain),
+    Math.min(255, rgb[1] * gain),
+    Math.min(255, rgb[2] * gain)
+  ];
 }
 
 // Given 54 sampled stickers from Photo 1 + Photo 2 (array of { index, rgb }),
@@ -64,7 +78,7 @@ export function classifyAllStickers(samples) {
     if (!center) {
       throw new Error(`Missing center sticker for face ${f}`);
     }
-    anchors[f] = rgbToLab(center.rgb);
+    anchors[f] = rgbToLab(normalizeStickerRGB(center.rgb));
     anchorHex[f] = rgbToHex(center.rgb);
   }
 
@@ -74,7 +88,7 @@ export function classifyAllStickers(samples) {
     if (FACE_ORDER.some((f) => CENTER_INDEX[f] === i)) continue;
     const sample = byIndex.get(i);
     if (!sample) throw new Error(`Missing sticker index ${i}`);
-    const lab = rgbToLab(sample.rgb);
+    const lab = rgbToLab(normalizeStickerRGB(sample.rgb));
     const dists = {};
     for (const f of FACE_ORDER) {
       dists[f] = labDistance(lab, anchors[f]);
