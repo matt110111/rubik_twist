@@ -11,8 +11,8 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
   <title>Rubik's Cube — 2-Photo Auto Solver</title>
-  <script type="module" crossorigin src="./assets/index-C-7No5rB.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-C5MbJ9xv.css">
+  <script type="module" crossorigin src="./assets/index-CFvMiGDJ.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DEpUkDQF.css">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -71,6 +71,12 @@
             </div>
 
             <!-- Hold-steady status banner -->
+            <div class="ready-banner hidden" id="ready-banner">
+              <button type="button" class="btn btn-primary" id="btn-ready-review">
+                Both photos ready — Review &amp; Solve →
+              </button>
+            </div>
+
             <div class="cam-hud-bottom">
               <div class="status-pill" id="scan-status-pill">
                 <span id="scan-status-text">Align the cube corner inside the hexagon</span>
@@ -113,6 +119,13 @@
                 <button type="button" class="btn btn-primary btn-sm" id="btn-cal-done">Use Photo</button>
               </div>
             </div>
+          </div>
+
+          <!-- Grid Size Adjuster (fit cube snugly!) -->
+          <div class="grid-size-bar">
+            <button type="button" class="grid-size-btn" id="btn-grid-smaller" aria-label="Smaller grid">−</button>
+            <input type="range" id="grid-size-slider" min="18" max="42" step="1" value="28" aria-label="Hexagon grid size" />
+            <button type="button" class="grid-size-btn" id="btn-grid-larger" aria-label="Larger grid">+</button>
           </div>
 
           <!-- Camera controls bar -->
