@@ -86,33 +86,36 @@ function permute(arr) {
 
 const ALL_6_PERMS = permute([0, 1, 2, 3, 4, 5]);
 
-// Compute distance between a sampled RGB (after shadow boost) and a canonical Rubik's color.
-// Warm indoor lighting makes White slightly peachy/yellowish, so we judge White carefully
-// by low saturation/chroma + high brightness relative to the other 5 centers.
-function centerMatchCost(lab, canonIdx, avgL) {
+// Compute distance between a sampled center and a canonical Rubik's color.
+// Uses BOTH shadow-lifted Lab (for vivid hue on dark side faces) AND raw Lab lightness
+// (so dark shadowed Blue can NEVER be confused with bright warm-lit White!).
+function centerMatchCost(liftedLab, rawLab, canonIdx, maxRawL) {
   const cLab = CANONICAL_LABS[canonIdx];
-  const chroma = Math.hypot(lab[1], lab[2]);
+  const chroma = Math.hypot(liftedLab[1], liftedLab[2]);
   if (canonIdx === 1) {
-    // White: prefer low chroma and high lightness; heavily penalize strongly saturated colors
-    return chroma * 1.6 + Math.max(0, avgL - lab[0]) * 1.1;
+    // White: must be bright in raw image AND relatively low chroma (even under warm tungsten light)
+    const darkPenalty = Math.max(0, maxRawL - rawLab[0] - 12) * 3.0;
+    return chroma * 1.4 + darkPenalty;
   }
   if (canonIdx === 0) {
-    // Yellow: needs clear yellow chromaticity (high +b*, moderate a*), penalize low chroma (White)
-    return labDistance(lab, cLab, 0.35) + (chroma < 22 ? 40 : 0);
+    // Yellow: bright + strong positive b* chromaticity
+    const darkPenalty = Math.max(0, maxRawL - rawLab[0] - 25) * 1.5;
+    return labDistance(liftedLab, cLab, 0.35) + darkPenalty + (chroma < 22 ? 40 : 0);
   }
-  return labDistance(lab, cLab, 0.32);
+  return labDistance(liftedLab, cLab, 0.30);
 }
 
 // Globally optimal 1-to-1 mapping from the 6 faces' center Labs to the 6 canonical Rubik's colors!
-export function matchCentersToCanonical(anchorLabs) {
-  const avgL = FACE_ORDER.reduce((sum, f) => sum + anchorLabs[f][0], 0) / 6;
+export function matchCentersToCanonical(anchorLabs, rawAnchorLabs = anchorLabs) {
+  const maxRawL = Math.max(...FACE_ORDER.map((f) => rawAnchorLabs[f][0]));
   let bestPerm = ALL_6_PERMS[0];
   let bestCost = Infinity;
 
   for (const perm of ALL_6_PERMS) {
     let cost = 0;
     for (let i = 0; i < 6; i++) {
-      cost += centerMatchCost(anchorLabs[FACE_ORDER[i]], perm[i], avgL);
+      const f = FACE_ORDER[i];
+      cost += centerMatchCost(anchorLabs[f], rawAnchorLabs[f], perm[i], maxRawL);
       if (cost >= bestCost) break;
     }
     if (cost < bestCost) {
@@ -210,8 +213,8 @@ export function classifyAllStickers(samples) {
   }
 
   // Match the 6 centers to crisp canonical display colors (Yellow, White, Red, Orange, Blue, Green)
-  // using the shadow-lifted anchors so dimly lit side faces still classify with true hue!
-  const faceColorStats = matchCentersToCanonical(anchors);
+  // using both shadow-lifted anchors (hue) and raw lightness (to keep bright White distinct from dark Blue)!
+  const faceColorStats = matchCentersToCanonical(anchors, rawAnchorLabs);
 
   // Confidence metric: fraction of stickers where balanced assignment matched raw nearest
   let matches = 0;

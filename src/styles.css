@@ -408,7 +408,13 @@ html, body {
   color: #a7f3d0;
 }
 
-.dot-live {
+.hud-toggles {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dot-live, .dot-ai {
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -418,6 +424,11 @@ html, body {
 .chip-toggle.is-on .dot-live {
   background: var(--emerald);
   box-shadow: 0 0 8px var(--emerald);
+}
+
+.chip-toggle.is-on .dot-ai {
+  background: var(--sky);
+  box-shadow: 0 0 8px var(--sky);
 }
 
 .cam-hud-bottom {

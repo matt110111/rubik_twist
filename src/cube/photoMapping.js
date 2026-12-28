@@ -59,16 +59,46 @@ export function createDefaultHexVertices(width, height, scale = 0.34) {
   };
 }
 
-// Bilinear interpolation inside a quad (p00, p10, p11, p01) for (u, v) in [0, 1]^2.
-// u runs from left (col 0) to right (col 2); v runs from top (row 0) to bottom (row 2).
+// Exact 2D projective homography mapping unit square (u, v) in [0, 1]^2
+// onto any convex quad (p00, p10, p11, p01).
+// For parallelograms (isometric views) this reduces identically to bilinear interpolation;
+// for real perspective phone photos it accurately follows 3D foreshortening!
 export function bilerpQuad(p00, p10, p11, p01, u, v) {
-  const topX = p00.x + (p10.x - p00.x) * u;
-  const topY = p00.y + (p10.y - p00.y) * u;
-  const botX = p01.x + (p11.x - p01.x) * u;
-  const botY = p01.y + (p11.y - p01.y) * u;
+  const x0 = p00.x, y0 = p00.y;
+  const x1 = p10.x, y1 = p10.y;
+  const x2 = p11.x, y2 = p11.y;
+  const x3 = p01.x, y3 = p01.y;
+
+  const dx1 = x1 - x2;
+  const dx2 = x3 - x2;
+  const dx3 = x0 - x1 + x2 - x3;
+  const dy1 = y1 - y2;
+  const dy2 = y3 - y2;
+  const dy3 = y0 - y1 + y2 - y3;
+  const det = dx1 * dy2 - dx2 * dy1;
+
+  if (Math.abs(det) < 1e-6 || (Math.abs(dx3) < 1e-6 && Math.abs(dy3) < 1e-6)) {
+    const topX = x0 + (x1 - x0) * u;
+    const topY = y0 + (y1 - y0) * u;
+    const botX = x3 + (x2 - x3) * u;
+    const botY = y3 + (y2 - y3) * u;
+    return {
+      x: topX + (botX - topX) * v,
+      y: topY + (botY - topY) * v
+    };
+  }
+
+  const g = (dx3 * dy2 - dx2 * dy3) / det;
+  const h = (dx1 * dy3 - dx3 * dy1) / det;
+  const a = x1 - x0 + g * x1;
+  const b = x3 - x0 + h * x3;
+  const d = y1 - y0 + g * y1;
+  const e = y3 - y0 + h * y3;
+  const denom = g * u + h * v + 1;
+
   return {
-    x: topX + (botX - topX) * v,
-    y: topY + (botY - topY) * v
+    x: (a * u + b * v + x0) / denom,
+    y: (d * u + e * v + y0) / denom
   };
 }
 
@@ -78,9 +108,9 @@ export function getPhotoSamplePoints(photoNumber, vertices) {
   const defs = PHOTO_FACE_QUADS[photoNumber];
   if (!defs) throw new Error(`Invalid photoNumber: ${photoNumber}`);
 
-  // Estimate average edge length for sample patch radius
+  // Estimate average edge length for tight sample patch radius (stays well inside each sticker)
   const edgeLen = Math.hypot(vertices.T.x - vertices.C.x, vertices.T.y - vertices.C.y);
-  const radius = Math.max(4, edgeLen * 0.085);
+  const radius = Math.max(3, edgeLen * 0.062);
 
   const points = [];
   for (const def of defs) {
@@ -112,12 +142,12 @@ export function getPhotoSamplePoints(photoNumber, vertices) {
   return points;
 }
 
-// Sample clean sticker RGB inside a circular patch centered at (x, y) on ImageData.
-// Discards the darkest 25% of pixels (removes black gaps, shadows, and printed center logos like GAN!)
-// and the brightest 10% (removes glossy window glare), then takes the median of the clean pixels.
-export function samplePatchMedianRGB(imageData, x, y, radius = 6, { isCenter = false } = {}) {
+// Sample clean sticker RGB inside a tight circular patch centered at (x, y) on ImageData.
+// Discards the darkest pixels (removes black gaps & printed center logos like GAN!)
+// and brightest specular highlights, then takes the median of the clean pixels.
+export function samplePatchMedianRGB(imageData, x, y, radius = 5, { isCenter = false } = {}) {
   const { data, width, height } = imageData;
-  const rInt = Math.max(3, Math.round(isCenter ? radius * 1.4 : radius));
+  const rInt = Math.max(2, Math.round(isCenter ? radius * 1.12 : radius));
   const cx = Math.round(x);
   const cy = Math.round(y);
 
@@ -146,7 +176,7 @@ export function samplePatchMedianRGB(imageData, x, y, radius = 6, { isCenter = f
   if (pixels.length === 0) return [128, 128, 128];
 
   pixels.sort((a, b) => a.lum - b.lum);
-  const lo = Math.floor(pixels.length * (isCenter ? 0.38 : 0.22));
+  const lo = Math.floor(pixels.length * (isCenter ? 0.25 : 0.15));
   const hi = Math.max(lo + 1, Math.ceil(pixels.length * 0.9));
   const clean = pixels.slice(lo, hi);
 

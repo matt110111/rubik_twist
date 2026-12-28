@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import Cube from 'cubejs';
 
 import {
@@ -15,12 +16,18 @@ import {
   createDefaultHexVertices,
   getPhotoSamplePoints,
   faceletTo3DPoint,
-  projectIsoCorner
+  projectIsoCorner,
+  bilerpQuad
 } from '../src/cube/photoMapping.js';
 import {
   classifyAllStickers,
   analyzeFrameReadiness
 } from '../src/cube/colorClassifier.js';
+import {
+  CubeNetModel,
+  unletterboxVertices,
+  isValidCubeGeometry
+} from '../src/ml/cubeNetInference.js';
 
 test('model.js single moves match cubejs identically on all 54 stickers', () => {
   const moves = [
@@ -284,4 +291,37 @@ test('Kociemba solver solves demo scramble end-to-end', () => {
   const sol = cube.solve().trim().split(/\s+/).filter(Boolean);
   assert.ok(sol.length > 0 && sol.length <= 25, `Unexpected solution length ${sol.length}`);
   assert.equal(applySequence(demo, sol), SOLVED_STRING);
+});
+
+test('Projective homography maps perspective-tapered quad corners exactly', () => {
+  const p00 = { x: 100, y: 80 };
+  const p10 = { x: 300, y: 110 };
+  const p11 = { x: 260, y: 290 };
+  const p01 = { x: 130, y: 250 };
+  for (const [u, v, exp] of [
+    [0, 0, p00],
+    [1, 0, p10],
+    [1, 1, p11],
+    [0, 1, p01]
+  ]) {
+    const pt = bilerpQuad(p00, p10, p11, p01, u, v);
+    assert.ok(Math.hypot(pt.x - exp.x, pt.y - exp.y) < 1e-4);
+  }
+});
+
+test('CubeNet-DSNT pure JS model loads FP16 weights and rejects blank frames', () => {
+  const manifest = JSON.parse(fs.readFileSync('public/models/cubenet-v1.json', 'utf8'));
+  const bin = fs.readFileSync('public/models/cubenet-v1.bin');
+  const ab = bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength);
+  const net = new CubeNetModel(manifest, ab);
+
+  // Blank gray frame should produce low cube presence probability
+  const blank = new Uint8ClampedArray(96 * 96 * 4);
+  blank.fill(120);
+  const res = net.predictLetterboxed(blank, 4);
+  assert.ok(Number.isFinite(res.presence));
+  assert.ok(res.presence < 0.25, `Expected low presence on blank frame, got ${res.presence}`);
+
+  const verts = unletterboxVertices(res.vertices, 360, 480, 96);
+  assert.equal(typeof isValidCubeGeometry(verts, 360, 480), 'boolean');
 });

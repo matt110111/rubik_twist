@@ -14,10 +14,50 @@ import {
   samplePhotoStickers
 } from '../cube/photoMapping.js';
 import { analyzeFrameReadiness, rgbToHex } from '../cube/colorClassifier.js';
+import { CubeDetectorClient } from '../ml/detectorClient.js';
 
-const AUTO_HOLD_MS = 950;      // Stay steady this long to auto-snap
+const AUTO_HOLD_MS = 880;      // Stay steady this long to auto-snap
 const POST_P1_COOLDOWN = 1400; // Wait after Photo 1 before auto-watching for Photo 2
 const RING_CIRCUMFERENCE = 2 * Math.PI * 39;
+
+function scaleVertices(normVerts, width, height) {
+  const out = {};
+  for (const k of VERTEX_KEYS) {
+    out[k] = { x: normVerts[k].x * width, y: normVerts[k].y * height };
+  }
+  return out;
+}
+
+function normalizeVertices(verts, width, height) {
+  const out = {};
+  for (const k of VERTEX_KEYS) {
+    out[k] = { x: verts[k].x / Math.max(width, 1), y: verts[k].y / Math.max(height, 1) };
+  }
+  return out;
+}
+
+function meanVertexDelta(a, b) {
+  if (!a || !b) return 1;
+  let sum = 0;
+  for (const k of VERTEX_KEYS) {
+    sum += Math.hypot(a[k].x - b[k].x, a[k].y - b[k].y);
+  }
+  return sum / VERTEX_KEYS.length;
+}
+
+function smoothVertices(prev, next, alpha = 0.42) {
+  if (!prev) return next;
+  // Snap immediately on large jumps (cube moved fast or re-entered frame)
+  if (meanVertexDelta(prev, next) > 0.14) return next;
+  const out = {};
+  for (const k of VERTEX_KEYS) {
+    out[k] = {
+      x: prev[k].x * (1 - alpha) + next[k].x * alpha,
+      y: prev[k].y * (1 - alpha) + next[k].y * alpha
+    };
+  }
+  return out;
+}
 
 function playCaptureChime(photoNumber) {
   try {
@@ -81,6 +121,9 @@ export class CameraScanner {
     this.shutterRingFg = document.getElementById('shutter-ring-fg');
     this.flashEl = document.getElementById('shutter-flash');
     this.autoToggleBtn = document.getElementById('btn-auto-toggle');
+    this.aiToggleBtn = document.getElementById('btn-ai-toggle');
+    this.aiToggleLabel = document.getElementById('ai-toggle-label');
+    this.gridSizeBar = document.getElementById('grid-size-bar');
 
     // Calibration UI
     this.calOverlay = document.getElementById('calibrate-overlay');
@@ -101,9 +144,10 @@ export class CameraScanner {
     this.rafId = null;
 
     this.autoCapture = true;
+    this.aiTrack = true;
     this.activePhoto = 1; // 1 or 2
-    this.hexScale = 0.28; // Adjustable hexagon radius fraction of min(width, height)
-    this.photos = { 1: null, 2: null }; // { dataUrl, canvas, width, height, vertices, samples }
+    this.hexScale = 0.28; // Adjustable fallback hexagon radius when AI Track is off
+    this.photos = { 1: null, 2: null }; // { dataUrl, annotatedUrl, canvas, width, height, vertices, samples }
     this.prevRGBs = null;
     this.lastSampleTime = 0;
     this.holdStartTime = null;
@@ -113,16 +157,42 @@ export class CameraScanner {
     this.readyBanner = document.getElementById('ready-banner');
     this.gridSizeSlider = document.getElementById('grid-size-slider');
 
+    // Live CubeNet-DSNT AI tracker state
+    this.detector = new CubeDetectorClient();
+    this.aiDetected = false;
+    this.aiConfidence = 0;
+    this.aiLastSeenAt = 0;
+    this.trackedNormVerts = null;
+    this.prevTrackedNormVerts = null;
+    this.vertexMotion = 1;
+
+    this.detector.warmup().then(() => {
+      if (this.aiToggleLabel) this.aiToggleLabel.textContent = 'AI Track';
+    }).catch(() => {
+      // Gracefully fall back to manual resizable hexagon if model fails to load
+      this.aiTrack = false;
+      this._syncAiUI();
+    });
+
     // Calibration editing state
     this.calState = null;
 
     this._bindEvents();
+    this._syncAiUI();
   }
 
   _bindEvents() {
     document.getElementById('btn-shutter').addEventListener('click', () => this.captureFromVideo());
     document.getElementById('btn-flip-cam').addEventListener('click', () => this.flipCamera());
     document.getElementById('btn-retry-cam').addEventListener('click', () => this.start());
+
+    this.aiToggleBtn?.addEventListener('click', () => {
+      this.aiTrack = !this.aiTrack;
+      this.prevRGBs = null;
+      this.holdStartTime = null;
+      this._setProgress(0);
+      this._syncAiUI();
+    });
 
     this.autoToggleBtn.addEventListener('click', () => {
       this.autoCapture = !this.autoCapture;
@@ -346,6 +416,12 @@ export class CameraScanner {
     this.fallbackEl.classList.remove('hidden');
   }
 
+  _syncAiUI() {
+    this.aiToggleBtn?.classList.toggle('is-on', this.aiTrack);
+    this.aiToggleBtn?.setAttribute('aria-pressed', String(this.aiTrack));
+    this.gridSizeBar?.classList.toggle('hidden', this.aiTrack);
+  }
+
   _updateShotHud() {
     const bothDone = Boolean(this.photos[1] && this.photos[2]);
     this.readyBanner?.classList.toggle('hidden', !bothDone);
@@ -403,28 +479,57 @@ export class CameraScanner {
     const ctx = this.overlayCtx;
     ctx.clearRect(0, 0, w, h);
 
-    const vertices = createDefaultHexVertices(w, h, this.hexScale);
+    // Expire stale AI lock if cube hasn't been detected for >450ms
+    if (this.aiDetected && now - this.aiLastSeenAt > 450) {
+      this.aiDetected = false;
+      this.trackedNormVerts = null;
+      this.prevTrackedNormVerts = null;
+    }
 
-    // Sample video frame at ~10 fps for auto-capture readiness & live dot previews
+    const useAiVerts = this.aiTrack && this.aiDetected && Boolean(this.trackedNormVerts);
+    const vertices = useAiVerts
+      ? scaleVertices(this.trackedNormVerts, w, h)
+      : createDefaultHexVertices(w, h, this.hexScale);
+
+    // Sample video frame at ~10 fps for AI tracking, auto-capture readiness & live dot previews
     if (
       this.video.readyState >= 2 &&
       this.video.videoWidth > 0 &&
-      now - this.lastSampleTime >= 95
+      now - this.lastSampleTime >= 90
     ) {
       this.lastSampleTime = now;
       const vw = this.video.videoWidth;
       const vh = this.video.videoHeight;
       const crop = getCoverCrop(vw, vh, w, h);
 
-      // Downscale slightly for fast sampling
       const sampleW = 360;
       const sampleH = Math.max(1, Math.round((h / Math.max(w, 1)) * sampleW));
       this.workCanvas.width = sampleW;
       this.workCanvas.height = sampleH;
       this.workCtx.drawImage(this.video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, sampleW, sampleH);
 
+      // Dispatch async AI cube detection in Web Worker (non-blocking!)
+      if (this.aiTrack && !this.detector.busy) {
+        this.detector.detectOnCanvas(this.workCanvas).then((res) => {
+          if (!res || !this.active) return;
+          this.aiConfidence = res.presence;
+          if (res.detected) {
+            const norm = normalizeVertices(res.vertices, sampleW, sampleH);
+            this.vertexMotion = meanVertexDelta(this.trackedNormVerts, norm);
+            this.prevTrackedNormVerts = this.trackedNormVerts;
+            this.trackedNormVerts = smoothVertices(this.trackedNormVerts, norm, 0.44);
+            this.aiDetected = true;
+            this.aiLastSeenAt = performance.now();
+          } else {
+            this.aiDetected = false;
+          }
+        }).catch(() => {});
+      }
+
       const imageData = this.workCtx.getImageData(0, 0, sampleW, sampleH);
-      const scaledVerts = createDefaultHexVertices(sampleW, sampleH, this.hexScale);
+      const scaledVerts = useAiVerts
+        ? scaleVertices(this.trackedNormVerts, sampleW, sampleH)
+        : createDefaultHexVertices(sampleW, sampleH, this.hexScale);
       const samples = samplePhotoStickers(imageData, this.activePhoto, scaledVerts);
       const rgbs = samples.map((s) => s.rgb);
       this.latestDots = rgbs;
@@ -434,6 +539,16 @@ export class CameraScanner {
           this.holdStartTime = null;
           this._setProgress(0);
           this._setStatus('Flip cube straight over to the opposite corner!', false);
+        } else if (this.aiTrack && !useAiVerts) {
+          this.holdStartTime = null;
+          this._setProgress(0);
+          this.prevRGBs = null;
+          this._setStatus(
+            this.activePhoto === 1
+              ? 'Point camera at a Rubik’s Cube corner'
+              : 'Flip to opposite corner — searching for cube…',
+            false
+          );
         } else {
           const p1Centers =
             this.activePhoto === 2 && this.photos[1]
@@ -447,11 +562,12 @@ export class CameraScanner {
           const check = analyzeFrameReadiness(rgbs, this.prevRGBs, p1Centers);
           this.prevRGBs = rgbs;
 
-          if (check.ready) {
+          const aiSteady = !useAiVerts || (this.aiConfidence >= 0.72 && this.vertexMotion < 0.022);
+          if (check.ready && aiSteady) {
             if (!this.holdStartTime) this.holdStartTime = now;
             const progress = (now - this.holdStartTime) / AUTO_HOLD_MS;
             this._setProgress(progress);
-            this._setStatus(check.message, true);
+            this._setStatus(useAiVerts ? 'Cube locked — hold steady…' : check.message, true);
             if (progress >= 1) {
               this.holdStartTime = null;
               this._setProgress(0);
@@ -461,15 +577,24 @@ export class CameraScanner {
           } else {
             this.holdStartTime = null;
             this._setProgress(0);
-            this._setStatus(check.message, false);
+            this._setStatus(
+              !aiSteady ? 'Cube found — hold camera steady' : check.message,
+              false
+            );
           }
         }
       }
     }
 
-    // Dim outside the hexagon subtly
+    // In AI Track mode when searching, show a subtle dashed guide instead of dimming the screen
+    if (this.aiTrack && !useAiVerts) {
+      this._drawSearchingGuide(ctx, vertices);
+      return;
+    }
+
+    // Dim outside the detected/manual hexagon subtly
     ctx.save();
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.44)';
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
     ctx.beginPath();
     ctx.rect(0, 0, w, h);
     const outer = ['T', 'TR', 'BR', 'B', 'BL', 'TL'];
@@ -481,7 +606,34 @@ export class CameraScanner {
     ctx.fill('evenodd');
     ctx.restore();
 
-    this._drawHexGuide(ctx, this.activePhoto, vertices, this.latestDots, Boolean(this.holdStartTime));
+    this._drawHexGuide(
+      ctx,
+      this.activePhoto,
+      vertices,
+      this.latestDots,
+      Boolean(this.holdStartTime) || useAiVerts
+    );
+  }
+
+  _drawSearchingGuide(ctx, vertices) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([10, 8]);
+    const outer = ['T', 'TR', 'BR', 'B', 'BL', 'TL'];
+    ctx.beginPath();
+    ctx.moveTo(vertices[outer[0]].x, vertices[outer[0]].y);
+    for (let i = 1; i < outer.length; i++) ctx.lineTo(vertices[outer[i]].x, vertices[outer[i]].y);
+    ctx.closePath();
+    ctx.stroke();
+
+    for (const rib of ['TR', 'TL', 'B']) {
+      ctx.beginPath();
+      ctx.moveTo(vertices.C.x, vertices.C.y);
+      ctx.lineTo(vertices[rib].x, vertices[rib].y);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   _drawHexGuide(ctx, photoNumber, vertices, dotRGBs = null, highlightSteady = false) {
@@ -601,7 +753,10 @@ export class CameraScanner {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(this.video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, snapW, snapH);
 
-    const vertices = createDefaultHexVertices(snapW, snapH, this.hexScale);
+    const useAiVerts = this.aiTrack && this.aiDetected && Boolean(this.trackedNormVerts);
+    const vertices = useAiVerts
+      ? scaleVertices(this.trackedNormVerts, snapW, snapH)
+      : createDefaultHexVertices(snapW, snapH, this.hexScale);
     const photoNumber = this.activePhoto;
     const imageData = ctx.getImageData(0, 0, snapW, snapH);
     const samples = samplePhotoStickers(imageData, photoNumber, vertices);
@@ -638,12 +793,13 @@ export class CameraScanner {
     }
   }
 
-  // Fallback / native camera upload path: loads photo and opens interactive 7-corner calibration.
+  // Fallback / native camera upload path: runs AI auto-detect on the uploaded image
+  // so all 7 corners pre-snap onto the cube before opening the calibration overlay!
   loadImageFile(file, photoNumber = this.activePhoto) {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
         const maxDim = 960;
         const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
         const cw = Math.max(1, Math.round(img.width * scale));
@@ -654,7 +810,15 @@ export class CameraScanner {
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         ctx.drawImage(img, 0, 0, cw, ch);
 
-        const vertices = createDefaultHexVertices(cw, ch, this.hexScale);
+        let vertices = createDefaultHexVertices(cw, ch, this.hexScale);
+        try {
+          const det = await this.detector.detectOnCanvas(canvas);
+          if (det?.detected && det.vertices) {
+            vertices = det.vertices;
+          }
+        } catch {
+          // Fall back to default hex if detector busy/unavailable
+        }
         this.openCalibrationForBuffer(photoNumber, canvas, vertices, true);
       };
       img.src = String(reader.result);
