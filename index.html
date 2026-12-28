@@ -11,8 +11,8 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
   <title>Rubik's Cube — 2-Photo Auto Solver</title>
-  <script type="module" crossorigin src="./assets/index-Dt_DnHaV.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DEpUkDQF.css">
+  <script type="module" crossorigin src="./assets/index-BOt9dm_S.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CGT585fB.css">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -64,10 +64,16 @@
                 <span class="shot-num" id="shot-num">Photo 1 / 2</span>
                 <span class="shot-faces" id="shot-faces">Top • Front-Left • Front-Right</span>
               </div>
-              <button type="button" id="btn-auto-toggle" class="chip-toggle is-on" aria-pressed="true">
-                <span class="dot-live"></span>
-                <span>Auto</span>
-              </button>
+              <div class="hud-toggles">
+                <button type="button" id="btn-ai-toggle" class="chip-toggle is-on" aria-pressed="true" title="AI automatic cube tracking">
+                  <span class="dot-ai"></span>
+                  <span id="ai-toggle-label">AI Track</span>
+                </button>
+                <button type="button" id="btn-auto-toggle" class="chip-toggle is-on" aria-pressed="true">
+                  <span class="dot-live"></span>
+                  <span>Auto</span>
+                </button>
+              </div>
             </div>
 
             <!-- Hold-steady status banner -->
@@ -121,8 +127,8 @@
             </div>
           </div>
 
-          <!-- Grid Size Adjuster (fit cube snugly!) -->
-          <div class="grid-size-bar">
+          <!-- Grid Size Adjuster (shown when AI Track is off) -->
+          <div class="grid-size-bar hidden" id="grid-size-bar">
             <button type="button" class="grid-size-btn" id="btn-grid-smaller" aria-label="Smaller grid">−</button>
             <input type="range" id="grid-size-slider" min="18" max="42" step="1" value="28" aria-label="Hexagon grid size" />
             <button type="button" class="grid-size-btn" id="btn-grid-larger" aria-label="Larger grid">+</button>
