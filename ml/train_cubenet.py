@@ -374,22 +374,30 @@ def predict_real_image(model, device, img_path, out_vis_path):
 
 
 def main():
+    import sys
+    resume = '--resume' in sys.argv
     device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu')
-    print(f"Training CubeNetDSNT on {device}")
+    print(f"Training CubeNetDSNT on {device} (resume={resume})")
 
-    train_imgs, train_pres, train_kpts = build_dataset(28000, base_seed=100000, num_workers=8)
-    val_imgs, val_pres, val_kpts = build_dataset(2000, base_seed=900000, num_workers=8)
+    n_train = 22000 if resume else 34000
+    seed_base = 500000 if resume else 200000
+    train_imgs, train_pres, train_kpts = build_dataset(n_train, base_seed=seed_base, num_workers=8)
+    val_imgs, val_pres, val_kpts = build_dataset(2000, base_seed=970000, num_workers=8)
 
     train_loader = DataLoader(CubeArrayDataset(train_imgs, train_pres, train_kpts, augment=True), batch_size=128, shuffle=True, num_workers=0)
     val_loader = DataLoader(CubeArrayDataset(val_imgs, val_pres, val_kpts, augment=False), batch_size=128, shuffle=False, num_workers=0)
 
     model = CubeNetDSNT().to(device)
+    if resume and os.path.exists('ml/cubenet_v1.pt'):
+        model.load_state_dict(torch.load('ml/cubenet_v1.pt', map_location=device))
+        print("Loaded checkpoint ml/cubenet_v1.pt for fine-tuning")
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Model parameters: {n_params:,} (~{n_params * 2 / 1024:.1f} KB FP16)")
 
-    epochs = 24
-    opt = torch.optim.AdamW(model.parameters(), lr=2.5e-3, weight_decay=1e-4)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=8e-5)
+    epochs = 12 if resume else 28
+    lr = 9e-4 if resume else 2.5e-3
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=5e-5)
 
     best_val_err = 999.0
     best_state = None

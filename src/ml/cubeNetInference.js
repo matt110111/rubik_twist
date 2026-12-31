@@ -342,19 +342,36 @@ export function unletterboxVertices(normVerts, srcW, srcH, size = 96) {
   return out;
 }
 
-// Geometric sanity check on predicted 7 vertices (C inside hexagon, non-collapsed area).
+// Geometric sanity check on predicted 7 vertices (C inside hexagon, non-collapsed area,
+// and physically plausible 3D cube edge ratios so stretched background false-positives are rejected).
 export function isValidCubeGeometry(verts, srcW, srcH) {
   const minDim = Math.min(srcW, srcH);
   const xs = VERTEX_ORDER.map((k) => verts[k].x);
   const ys = VERTEX_ORDER.map((k) => verts[k].y);
   const spanX = Math.max(...xs) - Math.min(...xs);
   const spanY = Math.max(...ys) - Math.min(...ys);
-  if (spanX < minDim * 0.16 || spanY < minDim * 0.16) return false;
-  if (spanX > srcW * 1.15 || spanY > srcH * 1.15) return false;
+  if (spanX < minDim * 0.14 || spanY < minDim * 0.14) return false;
+  if (spanX > srcW * 1.12 || spanY > srcH * 1.12) return false;
 
-  // T must be above B, TL left of TR, BL left of BR, and C must sit inside vertical bounds
+  // T must be above C above B; TL left of C left of TR; BL left of BR
   if (verts.T.y >= verts.C.y || verts.C.y >= verts.B.y) return false;
   if (verts.TL.x >= verts.TR.x || verts.BL.x >= verts.BR.x) return false;
   if (verts.TL.x >= verts.C.x || verts.C.x >= verts.TR.x) return false;
+
+  // 3D perspective invariant: C->B is the frontmost vertical edge, so back vertical edges
+  // TL->BL and TR->BR cannot be hugely longer than C->B (prevents stretched marble drift!)
+  const eCB = Math.hypot(verts.C.x - verts.B.x, verts.C.y - verts.B.y);
+  const eTLBL = Math.hypot(verts.TL.x - verts.BL.x, verts.TL.y - verts.BL.y);
+  const eTRBR = Math.hypot(verts.TR.x - verts.BR.x, verts.TR.y - verts.BR.y);
+  if (eCB < minDim * 0.05) return false;
+  if (eTLBL > eCB * 1.38 || eTRBR > eCB * 1.38) return false;
+  if (eTLBL < eCB * 0.35 || eTRBR < eCB * 0.35) return false;
+
+  // Top face back edges cannot be wildly longer than front top edges
+  const eCTL = Math.hypot(verts.C.x - verts.TL.x, verts.C.y - verts.TL.y);
+  const eCTR = Math.hypot(verts.C.x - verts.TR.x, verts.C.y - verts.TR.y);
+  const eTTL = Math.hypot(verts.T.x - verts.TL.x, verts.T.y - verts.TL.y);
+  const eTTR = Math.hypot(verts.T.x - verts.TR.x, verts.T.y - verts.TR.y);
+  if (eTTL > eCTR * 1.45 || eTTR > eCTL * 1.45) return false;
   return true;
 }

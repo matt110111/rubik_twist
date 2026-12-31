@@ -395,6 +395,8 @@ export class CameraScanner {
     this.prevRGBs = null;
     this.holdStartTime = null;
     this.latestDots = null;
+    this.aiDetected = false;
+    this.trackedNormVerts = null;
     this._setProgress(0);
     this._updateShotHud();
     this.onPhotosChanged(this.photos, this.activePhoto);
@@ -404,6 +406,8 @@ export class CameraScanner {
     this.activePhoto = photoNumber;
     this.prevRGBs = null;
     this.holdStartTime = null;
+    this.aiDetected = false;
+    this.trackedNormVerts = null;
     this.cooldownUntil = performance.now() + 500;
     this._setProgress(0);
     this._updateShotHud();
@@ -508,9 +512,12 @@ export class CameraScanner {
       this.workCanvas.height = sampleH;
       this.workCtx.drawImage(this.video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, sampleW, sampleH);
 
-      // Dispatch async AI cube detection in Web Worker (non-blocking!)
+      // Dispatch async AI cube detection in Web Worker (two-stage crop-zoom when locked!)
       if (this.aiTrack && !this.detector.busy) {
-        this.detector.detectOnCanvas(this.workCanvas).then((res) => {
+        const prevPxVerts = this.aiDetected && this.trackedNormVerts
+          ? scaleVertices(this.trackedNormVerts, sampleW, sampleH)
+          : null;
+        this.detector.detectOnCanvas(this.workCanvas, prevPxVerts).then((res) => {
           if (!res || !this.active) return;
           this.aiConfidence = res.presence;
           if (res.detected) {
@@ -562,7 +569,7 @@ export class CameraScanner {
           const check = analyzeFrameReadiness(rgbs, this.prevRGBs, p1Centers);
           this.prevRGBs = rgbs;
 
-          const aiSteady = !useAiVerts || (this.aiConfidence >= 0.72 && this.vertexMotion < 0.022);
+          const aiSteady = !useAiVerts || (this.aiConfidence >= 0.70 && this.vertexMotion < 0.032);
           if (check.ready && aiSteady) {
             if (!this.holdStartTime) this.holdStartTime = now;
             const progress = (now - this.holdStartTime) / AUTO_HOLD_MS;
@@ -778,6 +785,8 @@ export class CameraScanner {
       this.activePhoto = 2;
       this.prevRGBs = null;
       this.holdStartTime = null;
+      this.aiDetected = false;
+      this.trackedNormVerts = null;
       this.cooldownUntil = performance.now() + POST_P1_COOLDOWN;
       this._updateShotHud();
       this._setStatus(
