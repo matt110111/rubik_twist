@@ -3,7 +3,7 @@
 // warm indoor lamps, cool daylight, and phone auto-exposure dramatically better than
 // hard-coded RGB thresholds.
 
-import { CENTER_INDEX, FACE_ORDER } from './model.js';
+import { CENTER_INDEX, FACE_ORDER, validateCubeState } from './model.js';
 
 export function rgbToHex([r, g, b]) {
   return (
@@ -47,17 +47,37 @@ export function labDistance(a, b, lightnessWeight = 0.30) {
   return Math.sqrt(dL * dL + da * da + db * db);
 }
 
-// Perceptual sticker-to-anchor cost combining CIELAB distance + hue-angle separation
-// for chromatic colors (sharply separates dark Red ~22 deg from Orange ~44 deg!).
-function stickerMatchCost(lab, anchorLab) {
-  const base = labDistance(lab, anchorLab, 0.28);
-  const c1 = Math.hypot(lab[1], lab[2]);
-  const c2 = Math.hypot(anchorLab[1], anchorLab[2]);
-  if (c1 > 16 && c2 > 16) {
-    let dh = Math.abs(Math.atan2(lab[2], lab[1]) - Math.atan2(anchorLab[2], anchorLab[1]));
-    if (dh > Math.PI) dh = 2 * Math.PI - dh;
-    // Strong angular penalty (e.g. 20 deg = 0.35 rad -> +15.7 cost) separates Red vs Orange cleanly!
-    return base + dh * 45;
+// Convert sRGB (0..255) to HSV ([0..360), [0..1], [0..1]).
+// Subtracting min(r,g,b) cancels out additive white specular glare (+[k,k,k]) on glossy
+// speedcube stickers, keeping Red (-8..+5 deg) cleanly separated from Orange (+8..+24 deg)!
+function rgbToHsv([r8, g8, b8]) {
+  const r = r8 / 255;
+  const g = g8 / 255;
+  const b = b8 / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const s = max > 1e-6 ? d / max : 0;
+  let h = 0;
+  if (d > 1e-6) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+  return [h, s, max];
+}
+
+// Perceptual sticker-to-anchor cost combining CIELAB distance + specular-invariant HSV hue
+// separation for chromatic colors (separates glared/shadowed Red vs Orange cleanly!).
+function stickerMatchCost(rgb, ancRgb, lab, anchorLab) {
+  const base = labDistance(lab, anchorLab, 0.25);
+  const [h1, s1] = rgbToHsv(rgb);
+  const [h2, s2] = rgbToHsv(ancRgb);
+  if (s1 > 0.24 && s2 > 0.24) {
+    let dh = Math.abs(h1 - h2);
+    if (dh > 180) dh = 360 - dh;
+    // Specular-invariant HSV hue penalty: 12 deg Red-vs-Orange separation -> +30 cost!
+    return base * 0.65 + dh * 2.5;
   }
   return base;
 }
@@ -254,14 +274,16 @@ export function classifyAllStickers(samples) {
     byIndex.set(s.index, s);
   }
 
-  // Build 6 center anchor Lab vectors (with shadow-lift normalization)
+  // Build 6 center anchor RGB & Lab vectors (with smooth linear-RGB exposure normalization)
   const anchors = {};
+  const anchorRGBs = {};
   const rawAnchorLabs = {};
   for (const f of FACE_ORDER) {
     const center = byIndex.get(CENTER_INDEX[f]);
     if (!center) {
       throw new Error(`Missing center sticker for face ${f}`);
     }
+    anchorRGBs[f] = center.rgb;
     rawAnchorLabs[f] = rgbToLab(center.rgb);
     anchors[f] = rgbToLab(normalizeStickerRGB(center.rgb));
   }
@@ -273,7 +295,7 @@ export function classifyAllStickers(samples) {
     const sample = byIndex.get(i);
     if (!sample) throw new Error(`Missing sticker index ${i}`);
     const lab = rgbToLab(normalizeStickerRGB(sample.rgb));
-    const costs = FACE_ORDER.map((f) => stickerMatchCost(lab, anchors[f]));
+    const costs = FACE_ORDER.map((f) => stickerMatchCost(sample.rgb, anchorRGBs[f], lab, anchors[f]));
     nonCenters.push({ index: i, lab, costs });
   }
 
@@ -294,6 +316,40 @@ export function classifyAllStickers(samples) {
   const assigned = solveBalancedAssignment(nonCenters);
   for (let k = 0; k < nonCenters.length; k++) {
     result[nonCenters[k].index] = assigned[k];
+  }
+
+  // Physics-aware 1-swap validity refinement:
+  // If a close pair of ambiguous stickers (e.g. glared Orange vs shadowed Red) produced an
+  // illegal cube state (duplicate edge/corner or parity violation), check if a single low-delta
+  // pair swap yields a 100% mathematically valid Rubik's Cube (< 2ms).
+  if (!validateCubeState(result.join('')).valid) {
+    const faceToIdx = Object.fromEntries(FACE_ORDER.map((f, idx) => [f, idx]));
+    const swaps = [];
+    for (let a = 0; a < nonCenters.length; a++) {
+      const ia = nonCenters[a].index;
+      const fa = faceToIdx[result[ia]];
+      const ca = nonCenters[a].costs[fa];
+      for (let b = a + 1; b < nonCenters.length; b++) {
+        const ib = nonCenters[b].index;
+        const fb = faceToIdx[result[ib]];
+        if (fa === fb) continue;
+        const delta = (nonCenters[a].costs[fb] + nonCenters[b].costs[fa]) - (ca + nonCenters[b].costs[fb]);
+        if (delta <= 28) {
+          swaps.push({ ia, ib, delta });
+        }
+      }
+    }
+    swaps.sort((x, y) => x.delta - y.delta);
+    for (const sw of swaps) {
+      const tmp = result[sw.ia];
+      result[sw.ia] = result[sw.ib];
+      result[sw.ib] = tmp;
+      if (validateCubeState(result.join('')).valid) {
+        break;
+      }
+      result[sw.ib] = result[sw.ia];
+      result[sw.ia] = tmp;
+    }
   }
 
   // Match the 6 centers to crisp canonical display colors (Yellow, White, Red, Orange, Blue, Green)

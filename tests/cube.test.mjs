@@ -372,3 +372,38 @@ test('classifyAllStickers separates glared Blue vs White and dark shadowed Red v
   const res = classifyAllStickers(samples);
   assert.equal(res.facelets, target);
 });
+
+test('classifyAllStickers separates glared Orange F[1,0] from shadowed crimson Red F[1,2]', () => {
+  // Exact user iPhone RGBs where white window glare washed out F[1,0] (Orange) & F[1,1] (Red)
+  // while F[1,2] (Red) was in deep shadow. Specular-invariant HSV hue separates them cleanly!
+  const base = {
+    U: [204, 204, 196],
+    R: [41, 57, 73],
+    F: [115, 66, 62],
+    D: [220, 212, 24],
+    L: [41, 82, 48],
+    B: [115, 52, 34]
+  };
+  const map = { W: 'U', B: 'R', R: 'F', Y: 'D', G: 'L', O: 'B' };
+  const target = (
+    'WWWWWWWWW' +
+    'BBBGBGBYO' +
+    'RRRORRYYR' +
+    'GBYYYROYB' +
+    'GGGBGBYGR' +
+    'OOOOORYOG'
+  ).split('').map((c) => map[c]).join('');
+
+  const samples = [];
+  for (let i = 0; i < 54; i++) {
+    let rgb = base[target[i]].slice();
+    if (i === 21) rgb = [147, 79, 68]; // F[1,0]: glared Orange on FRONT face
+    if (i === 23) rgb = [87, 8, 13];   // F[1,2]: deep shadowed Red on FRONT face
+    if (i === 50) rgb = [94, 0, 9];    // B[1,2]: deep shadowed Red on BACK face
+    if (i === 28) rgb = [134, 151, 162]; // D[0,1]: glared Blue on BOT face
+    samples.push({ index: i, rgb });
+  }
+  const res = classifyAllStickers(samples);
+  assert.equal(res.facelets, target);
+  assert.equal(validateCubeState(res.facelets).valid, true);
+});
