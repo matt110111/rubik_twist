@@ -15,6 +15,7 @@ import {
 import {
   createDefaultHexVertices,
   getPhotoSamplePoints,
+  samplePatchMedianRGB,
   faceletTo3DPoint,
   projectIsoCorner,
   bilerpQuad
@@ -324,4 +325,50 @@ test('CubeNet-DSNT pure JS model loads FP16 weights and rejects blank frames', (
 
   const verts = unletterboxVertices(res.vertices, 360, 480, 96);
   assert.equal(typeof isValidCubeGeometry(verts, 360, 480), 'boolean');
+});
+
+test('samplePatchMedianRGB center ring bypasses bright blue GAN center logo on White sticker', () => {
+  const w = 100, h = 100;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const d = Math.hypot(x - 50, y - 50);
+      const idx = (y * w + x) * 4;
+      // Central blue GAN logo (r <= 11) surrounded by pure white plastic (r > 11)
+      if (d <= 11) {
+        data[idx] = 45; data[idx + 1] = 125; data[idx + 2] = 205; data[idx + 3] = 255;
+      } else {
+        data[idx] = 220; data[idx + 1] = 218; data[idx + 2] = 210; data[idx + 3] = 255;
+      }
+    }
+  }
+  const rgb = samplePatchMedianRGB({ data, width: w, height: h }, 50, 50, 15, { isCenter: true });
+  assert.ok(rgb[0] > 200 && rgb[1] > 200 && rgb[2] > 195, `Expected pure white, got [${rgb}]`);
+});
+
+test('classifyAllStickers separates glared Blue vs White and dark shadowed Red vs Orange', () => {
+  // Exact real-world iPhone lighting conditions from marble countertop scan:
+  // U=White, R=Blue (shadowed), F=Red (shadowed), D=Yellow, L=Green, B=Orange
+  const base = {
+    U: [212, 203, 187],
+    R: [24, 58, 108],
+    F: [108, 30, 36],
+    D: [217, 214, 15],
+    L: [73, 109, 62],
+    B: [154, 67, 41]
+  };
+  const target = getDemoScramble();
+  const samples = [];
+  for (let i = 0; i < 54; i++) {
+    let rgb = base[target[i]].slice();
+    // Inject glared Blue sticker (D[0,1]-style) and very dark Red / shaded Orange stickers
+    if (i !== 4 && i !== 13 && i !== 22 && i !== 31 && i !== 40 && i !== 49) {
+      if (target[i] === 'R' && i % 7 === 0) rgb = [134, 151, 162]; // glared Blue
+      if (target[i] === 'F' && i % 5 === 0) rgb = [75, 3, 13];     // deep shadowed Red
+      if (target[i] === 'B' && i % 5 === 0) rgb = [135, 70, 53];   // shaded Orange
+    }
+    samples.push({ index: i, rgb });
+  }
+  const res = classifyAllStickers(samples);
+  assert.equal(res.facelets, target);
 });

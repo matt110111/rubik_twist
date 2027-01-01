@@ -37,9 +37,9 @@ export function rgbToLab([r8, g8, b8]) {
   return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
 }
 
-// Weighted Lab distance emphasizing chromaticity (a*, b*) over brightness (L*)
-// so a shadowed Red/Blue still matches its brightly-lit counterpart across faces,
-// while White vs Yellow still separates cleanly via b* chromaticity.
+// Weighted Lab distance emphasizing chromaticity (a*, b*) & hue angle over brightness (L*)
+// so shadowed Red/Orange/Blue still match their brightly-lit counterparts across faces,
+// while White vs Yellow/Glared-Blue separate cleanly via chromaticity + hue.
 export function labDistance(a, b, lightnessWeight = 0.30) {
   const dL = (a[0] - b[0]) * lightnessWeight;
   const da = a[1] - b[1];
@@ -47,17 +47,124 @@ export function labDistance(a, b, lightnessWeight = 0.30) {
   return Math.sqrt(dL * dL + da * da + db * db);
 }
 
-// Per-face lighting normalization: brightens deeply shadowed stickers gently in linear RGB
-// before Lab conversion so side faces away from a window stay distinguishable.
+// Perceptual sticker-to-anchor cost combining CIELAB distance + hue-angle separation
+// for chromatic colors (sharply separates dark Red ~22 deg from Orange ~44 deg!).
+function stickerMatchCost(lab, anchorLab) {
+  const base = labDistance(lab, anchorLab, 0.28);
+  const c1 = Math.hypot(lab[1], lab[2]);
+  const c2 = Math.hypot(anchorLab[1], anchorLab[2]);
+  if (c1 > 16 && c2 > 16) {
+    let dh = Math.abs(Math.atan2(lab[2], lab[1]) - Math.atan2(anchorLab[2], anchorLab[1]));
+    if (dh > Math.PI) dh = 2 * Math.PI - dh;
+    // Strong angular penalty (e.g. 20 deg = 0.35 rad -> +15.7 cost) separates Red vs Orange cleanly!
+    return base + dh * 45;
+  }
+  return base;
+}
+
+// Smooth exposure normalization in TRUE LINEAR RGB (preserving exact CIELAB hue angle!).
+// Unlike naive sRGB multiplication with a hard cliff, linear-light gain keeps Red vs Orange
+// hue angles 100% invariant while gently lifting deeply shadowed side faces.
 function normalizeStickerRGB(rgb) {
-  const maxC = Math.max(rgb[0], rgb[1], rgb[2], 1);
-  if (maxC >= 120) return rgb;
-  const gain = Math.min(2.2, 145 / maxC);
-  return [
-    Math.min(255, rgb[0] * gain),
-    Math.min(255, rgb[1] * gain),
-    Math.min(255, rgb[2] * gain)
-  ];
+  const toLin = (c) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const toSrgb = (v) => {
+    const c = Math.max(0, Math.min(1, v));
+    return (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255;
+  };
+  const r = toLin(rgb[0]);
+  const g = toLin(rgb[1]);
+  const b = toLin(rgb[2]);
+  const maxLin = Math.max(r, g, b, 1e-4);
+  // Smoothly lift dark stickers (maxLin < 0.35, i.e. sRGB ~158) up toward ~0.35 linear (~158 sRGB)
+  // with zero hard cliff and capped linear gain so black noise isn't over-amplified.
+  const target = 0.35;
+  if (maxLin >= target) return rgb;
+  const gain = Math.min(3.5, target / maxLin);
+  return [toSrgb(r * gain), toSrgb(g * gain), toSrgb(b * gain)];
+}
+
+// Globally optimal Minimum-Cost Balanced Assignment: assign N=48 non-center stickers
+// to 6 faces with exact capacity 8 per face, minimizing sum of match costs.
+// Uses successive shortest augmenting paths (SPFA on a 56-node graph, < 0.4ms).
+function solveBalancedAssignment(items) {
+  const n = items.length; // 48
+  const numFaces = 6;
+  const SRC = 0;
+  const ITEM_BASE = 1;
+  const FACE_BASE = 1 + n;
+  const SINK = FACE_BASE + numFaces;
+  const V = SINK + 1;
+
+  const adj = Array.from({ length: V }, () => []);
+  const addEdge = (u, v, cap, cost) => {
+    adj[u].push({ to: v, rev: adj[v].length, cap, cost });
+    adj[v].push({ to: u, rev: adj[u].length - 1, cap: 0, cost: -cost });
+  };
+
+  for (let i = 0; i < n; i++) {
+    addEdge(SRC, ITEM_BASE + i, 1, 0);
+    for (let f = 0; f < numFaces; f++) {
+      addEdge(ITEM_BASE + i, FACE_BASE + f, 1, items[i].costs[f]);
+    }
+  }
+  for (let f = 0; f < numFaces; f++) {
+    addEdge(FACE_BASE + f, SINK, 8, 0);
+  }
+
+  const dist = new Float64Array(V);
+  const parentV = new Int32Array(V);
+  const parentE = new Int32Array(V);
+  const inQueue = new Uint8Array(V);
+
+  for (let flow = 0; flow < n; flow++) {
+    dist.fill(Infinity);
+    parentV.fill(-1);
+    inQueue.fill(0);
+    dist[SRC] = 0;
+    const queue = [SRC];
+    inQueue[SRC] = 1;
+
+    for (let head = 0; head < queue.length; head++) {
+      const u = queue[head];
+      inQueue[u] = 0;
+      const du = dist[u];
+      const edges = adj[u];
+      for (let ei = 0; ei < edges.length; ei++) {
+        const e = edges[ei];
+        if (e.cap > 0 && du + e.cost + 1e-9 < dist[e.to]) {
+          dist[e.to] = du + e.cost;
+          parentV[e.to] = u;
+          parentE[e.to] = ei;
+          if (!inQueue[e.to]) {
+            queue.push(e.to);
+            inQueue[e.to] = 1;
+          }
+        }
+      }
+    }
+
+    if (parentV[SINK] === -1) break;
+    for (let v = SINK; v !== SRC; v = parentV[v]) {
+      const u = parentV[v];
+      const e = adj[u][parentE[v]];
+      e.cap -= 1;
+      adj[v][e.rev].cap += 1;
+    }
+  }
+
+  const assigned = new Array(n);
+  for (let i = 0; i < n; i++) {
+    for (const e of adj[ITEM_BASE + i]) {
+      if (e.to >= FACE_BASE && e.to < SINK && e.cap === 0) {
+        assigned[i] = FACE_ORDER[e.to - FACE_BASE];
+        break;
+      }
+    }
+  }
+  return assigned;
 }
 
 // Canonical high-contrast Rubik's Cube palette used for:
@@ -159,57 +266,34 @@ export function classifyAllStickers(samples) {
     anchors[f] = rgbToLab(normalizeStickerRGB(center.rgb));
   }
 
-  // Compute distance matrix for the 48 non-center stickers
+  // Compute perceptual cost matrix for the 48 non-center stickers
   const nonCenters = [];
   for (let i = 0; i < 54; i++) {
     if (FACE_ORDER.some((f) => CENTER_INDEX[f] === i)) continue;
     const sample = byIndex.get(i);
     if (!sample) throw new Error(`Missing sticker index ${i}`);
     const lab = rgbToLab(normalizeStickerRGB(sample.rgb));
-    const dists = {};
-    for (const f of FACE_ORDER) {
-      dists[f] = labDistance(lab, anchors[f]);
-    }
-    nonCenters.push({ index: i, lab, dists });
+    const costs = FACE_ORDER.map((f) => stickerMatchCost(lab, anchors[f]));
+    nonCenters.push({ index: i, lab, costs });
   }
 
-  // Greedy balanced assignment by confidence margin (2nd closest - closest).
-  // Assigns the most unambiguous stickers first, filling each face up to 8 non-center slots!
-  const result = new Array(54);
-  const used = {};
-  for (const f of FACE_ORDER) {
-    result[CENTER_INDEX[f]] = f;
-    used[f] = 0;
-  }
-
-  const remaining = nonCenters.slice();
+  // Raw nearest face per sticker (for confidence score)
   const rawNearest = new Array(54);
   for (const f of FACE_ORDER) rawNearest[CENTER_INDEX[f]] = f;
   for (const item of nonCenters) {
-    const sorted = FACE_ORDER.slice().sort((a, b) => item.dists[a] - item.dists[b]);
-    rawNearest[item.index] = sorted[0];
+    let bestF = 0;
+    for (let f = 1; f < 6; f++) {
+      if (item.costs[f] < item.costs[bestF]) bestF = f;
+    }
+    rawNearest[item.index] = FACE_ORDER[bestF];
   }
 
-  while (remaining.length > 0) {
-    let bestPick = -1;
-    let bestMargin = -1;
-    let bestFace = null;
-
-    for (let k = 0; k < remaining.length; k++) {
-      const item = remaining[k];
-      const avail = FACE_ORDER.filter((f) => used[f] < 8);
-      avail.sort((a, b) => item.dists[a] - item.dists[b]);
-      const margin = avail.length > 1 ? item.dists[avail[1]] - item.dists[avail[0]] : Infinity;
-      if (margin > bestMargin) {
-        bestMargin = margin;
-        bestPick = k;
-        bestFace = avail[0];
-      }
-    }
-
-    const picked = remaining.splice(bestPick, 1)[0];
-    result[picked.index] = bestFace;
-    used[bestFace]++;
+  // Globally optimal minimum-cost balanced assignment (exactly 8 non-center stickers per face!)
+  const result = new Array(54);
+  for (const f of FACE_ORDER) result[CENTER_INDEX[f]] = f;
+  const assigned = solveBalancedAssignment(nonCenters);
+  for (let k = 0; k < nonCenters.length; k++) {
+    result[nonCenters[k].index] = assigned[k];
   }
 
   // Match the 6 centers to crisp canonical display colors (Yellow, White, Red, Orange, Blue, Green)

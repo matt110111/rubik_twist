@@ -143,27 +143,33 @@ export function getPhotoSamplePoints(photoNumber, vertices) {
 }
 
 // Sample clean sticker RGB inside a tight circular patch centered at (x, y) on ImageData.
-// Discards the darkest pixels (removes black gaps & printed center logos like GAN!)
-// and brightest specular highlights, then takes the median of the clean pixels.
+// For center stickers (`isCenter = true`), samples an annular ring around the center cap
+// (0.85r .. 1.72r) to physically bypass printed center logos (GAN blue logo, Rubik's, MoYu)
+// while staying safely inside the sticker boundary!
+// Discards the darkest pixels (gaps / logo strokes) and brightest specular glare, then takes median RGB.
 export function samplePatchMedianRGB(imageData, x, y, radius = 5, { isCenter = false } = {}) {
   const { data, width, height } = imageData;
-  const rInt = Math.max(2, Math.round(isCenter ? radius * 1.12 : radius));
+  const rOuter = Math.max(2, Math.round(isCenter ? radius * 1.72 : radius));
+  const useRing = isCenter && rOuter >= 5;
+  const rInner = useRing ? Math.max(2, Math.round(radius * 0.85)) : 0;
+  const rInnerSq = rInner * rInner;
+  const rOuterSq = rOuter * rOuter;
   const cx = Math.round(x);
   const cy = Math.round(y);
 
   const pixels = [];
-  const rSq = rInt * rInt;
-  const yMin = Math.max(0, cy - rInt);
-  const yMax = Math.min(height - 1, cy + rInt);
-  const xMin = Math.max(0, cx - rInt);
-  const xMax = Math.min(width - 1, cx + rInt);
+  const yMin = Math.max(0, cy - rOuter);
+  const yMax = Math.min(height - 1, cy + rOuter);
+  const xMin = Math.max(0, cx - rOuter);
+  const xMax = Math.min(width - 1, cx + rOuter);
 
-  const step = rInt > 10 ? 2 : 1;
+  const step = rOuter > 12 ? 2 : 1;
   for (let py = yMin; py <= yMax; py += step) {
     const dy = py - cy;
     for (let px = xMin; px <= xMax; px += step) {
       const dx = px - cx;
-      if (dx * dx + dy * dy > rSq) continue;
+      const dSq = dx * dx + dy * dy;
+      if (dSq > rOuterSq || (useRing && dSq < rInnerSq)) continue;
       const idx = (py * width + px) * 4;
       const r = data[idx];
       const g = data[idx + 1];
@@ -176,8 +182,8 @@ export function samplePatchMedianRGB(imageData, x, y, radius = 5, { isCenter = f
   if (pixels.length === 0) return [128, 128, 128];
 
   pixels.sort((a, b) => a.lum - b.lum);
-  const lo = Math.floor(pixels.length * (isCenter ? 0.25 : 0.15));
-  const hi = Math.max(lo + 1, Math.ceil(pixels.length * 0.9));
+  const lo = Math.floor(pixels.length * (isCenter ? 0.45 : 0.15));
+  const hi = Math.max(lo + 1, Math.ceil(pixels.length * 0.88));
   const clean = pixels.slice(lo, hi);
 
   const rs = clean.map((p) => p.r).sort((a, b) => a - b);
