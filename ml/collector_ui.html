@@ -1,0 +1,1349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Rubik's Twist — CubeNet Data Collector & Labeler</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overscroll-behavior: none;
+    }
+    .app { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+      background: var(--panel); border-bottom: 1px solid var(--border);
+      flex-shrink: 0; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+    .tabs { display: flex; gap: 6px; background: var(--bg); padding: 3px; border-radius: 10px; border: 1px solid var(--border); }
+    .tab-btn {
+      border: none; background: transparent; color: var(--muted); font-weight: 600; font-size: 13px;
+      padding: 6px 12px; border-radius: 7px; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--panel-2); color: var(--text); }
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .stat-pill {
+      font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--border);
+      padding: 4px 9px; border-radius: 999px; white-space: nowrap;
+    }
+    .stat-pill b { color: var(--text); }
+    .btn {
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      font-weight: 600; font-size: 13px; padding: 7px 12px; border-radius: 8px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn:hover { filter: brightness(1.12); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn-green { background: #059669; border-color: #34d399; color: #fff; }
+    .btn-amber { background: #b45309; border-color: #fbbf24; color: #fff; }
+    .btn-red { background: #991b1b; border-color: #f87171; color: #fff; }
+    .btn-purple { background: #5b21b6; border-color: #a78bfa; color: #fff; }
+    .btn-sm { padding: 5px 9px; font-size: 12px; }
+
+    .view { display: none; flex: 1; min-height: 0; overflow: hidden; }
+    .view.active { display: flex; }
+
+    /* ================= CAPTURE VIEW (iPhone-first) ================= */
+    #view-capture { flex-direction: column; overflow-y: auto; }
+    .cam-wrap {
+      position: relative; width: 100%; max-width: 560px; margin: 0 auto;
+      aspect-ratio: 3 / 4; max-height: 58dvh; background: #020617;
+      overflow: hidden; border-bottom: 1px solid var(--border); flex-shrink: 0;
+    }
+    #cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    #cam-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .cam-hud-top {
+      position: absolute; top: 8px; left: 8px; right: 8px;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px; z-index: 4;
+    }
+    .ai-badge {
+      font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 999px;
+      background: rgba(2, 6, 23, 0.78); border: 1px solid var(--border); color: var(--muted);
+      backdrop-filter: blur(6px);
+    }
+    .ai-badge.ok { border-color: var(--green); color: var(--green); }
+    .ai-badge.warn { border-color: var(--amber); color: var(--amber); }
+    .ai-badge.err { border-color: var(--red); color: var(--red); }
+    .cam-flash {
+      position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none;
+      transition: opacity 90ms ease-out; z-index: 5;
+    }
+    .cam-flash.on { opacity: 0.7; }
+    .cam-fallback {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center;
+      padding: 20px; background: rgba(11, 17, 32, 0.94); z-index: 6; gap: 10px;
+    }
+    .cam-fallback.hidden { display: none; }
+
+    .cap-controls {
+      width: 100%; max-width: 560px; margin: 0 auto;
+      padding: 10px 12px max(18px, env(safe-area-inset-bottom));
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .cap-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .cap-btn-lg {
+      padding: 13px 10px; font-size: 14px; font-weight: 700; border-radius: 12px;
+      flex-direction: column; gap: 2px;
+    }
+    .cap-btn-lg small { font-weight: 500; font-size: 11px; opacity: 0.88; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tag-pill {
+      font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--panel); color: var(--muted); user-select: none;
+    }
+    .tag-pill.active { background: #1e3a8a; border-color: var(--accent); color: #fff; }
+    .upload-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .upload-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .recent-strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .recent-thumb {
+      width: 52px; height: 68px; border-radius: 7px; object-fit: cover;
+      border: 2px solid var(--border); flex-shrink: 0; cursor: pointer;
+    }
+    .recent-thumb.glitch { border-color: var(--amber); }
+    .recent-thumb.neg { border-color: var(--purple); }
+
+    /* ================= LABEL VIEW (Desktop Mac + Touch) ================= */
+    #view-label { flex-direction: row; }
+    .sidebar {
+      width: 280px; flex-shrink: 0; background: var(--panel);
+      border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0;
+    }
+    .filter-bar {
+      display: flex; flex-wrap: wrap; gap: 4px; padding: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .filter-btn {
+      font-size: 11px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--muted); cursor: pointer; font-weight: 600;
+    }
+    .filter-btn.active { background: #0284c7; border-color: var(--accent); color: #fff; }
+    .item-list { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+    .item-row {
+      display: flex; gap: 8px; align-items: center; padding: 6px; border-radius: 9px;
+      border: 1px solid transparent; background: var(--bg); cursor: pointer;
+    }
+    .item-row:hover { border-color: var(--border); }
+    .item-row.active { border-color: var(--accent); background: #0f2438; }
+    .item-row img { width: 44px; height: 54px; object-fit: cover; border-radius: 6px; background: #000; flex-shrink: 0; }
+    .item-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+    .item-id { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badges { display: flex; flex-wrap: wrap; gap: 4px; }
+    .badge {
+      font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px;
+      background: var(--panel-2); color: var(--muted);
+    }
+    .badge.ok { background: #064e3b; color: #6ee7b7; }
+    .badge.neg { background: #4c1d95; color: #ddd6fe; }
+    .badge.glitch { background: #78350f; color: #fde68a; }
+    .badge.unlabeled { background: #1e293b; color: #cbd5e1; }
+
+    .editor-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .editor-canvas-wrap {
+      flex: 1; position: relative; min-height: 0; background: #020617;
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    #label-canvas {
+      max-width: 100%; max-height: 100%; width: 100%; height: 100%;
+      object-fit: contain; touch-action: none; cursor: crosshair;
+    }
+    .empty-state {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 10px; color: var(--muted); text-align: center; padding: 24px;
+    }
+    .empty-state.hidden { display: none; }
+    .editor-toolbar {
+      background: var(--panel); border-top: 1px solid var(--border);
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    }
+    .toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; justify-content: space-between; }
+    .toolbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .kbd {
+      font-size: 10px; padding: 1px 5px; border-radius: 4px;
+      background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    .geom-pill { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; }
+    .geom-pill.ok { background: #064e3b; color: #6ee7b7; }
+    .geom-pill.bad { background: #7f1d1d; color: #fecaca; }
+    .geom-pill.neg { background: #4c1d95; color: #ddd6fe; }
+
+    @media (max-width: 800px) {
+      #view-label { flex-direction: column-reverse; }
+      .sidebar { width: 100%; height: 155px; border-right: none; border-top: 1px solid var(--border); }
+      .item-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+      .item-row { flex-direction: column; width: 92px; flex-shrink: 0; }
+      .item-row img { width: 76px; height: 76px; }
+    }
+
+    /* ================= MODAL & TOAST ================= */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.8);
+      display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 40;
+    }
+    .modal-backdrop.hidden { display: none; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+      max-width: 440px; width: 100%; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .qr-box {
+      background: #fff; border-radius: 12px; padding: 10px; width: 210px; height: 210px;
+      margin: 0 auto; display: flex; align-items: center; justify-content: center;
+    }
+    .qr-box img { width: 100%; height: 100%; image-rendering: pixelated; }
+    .code-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; color: #7dd3fc; word-break: break-all;
+    }
+    .toast {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      background: #0f172a; border: 1px solid var(--accent); color: #fff;
+      padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+      opacity: 0; pointer-events: none; transition: opacity 160ms ease; z-index: 60;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <span>CubeNet Collector</span>
+      <div class="tabs">
+        <button class="tab-btn" data-tab="capture">iPhone Capture</button>
+        <button class="tab-btn" data-tab="label">7-Corner Labeler</button>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="stat-pill" id="header-stats">Loading…</span>
+      <button class="btn btn-sm btn-primary" id="btn-connect-iphone">Connect iPhone (QR)</button>
+      <button class="btn btn-sm" id="btn-reload-model" title="Reload newly trained CubeNet weights">Reload AI</button>
+    </div>
+  </header>
+
+  <!-- ==================== TAB 1: CAPTURE ==================== -->
+  <section id="view-capture" class="view">
+    <div class="cam-wrap" id="cam-wrap">
+      <video id="cam-video" playsinline muted autoplay></video>
+      <canvas id="cam-overlay"></canvas>
+      <div class="cam-hud-top">
+        <span class="ai-badge" id="live-ai-badge">Loading CubeNet…</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-sm" id="btn-toggle-live-ai">Live AI: ON</button>
+          <button class="btn btn-sm" id="btn-cam-flip">Flip</button>
+        </div>
+      </div>
+      <div class="cam-flash" id="cam-flash"></div>
+      <div class="cam-fallback hidden" id="cam-fallback">
+        <div style="font-weight:700;font-size:16px;" id="cam-fallback-title">Camera needs HTTPS</div>
+        <div style="font-size:13px;color:var(--muted);max-width:340px;" id="cam-fallback-msg">
+          Open the HTTPS URL on your iPhone to unlock live rear camera + real-time CubeNet overlay, or upload photos / videos below.
+        </div>
+        <button class="btn btn-primary" id="btn-retry-cam">Retry Live Camera</button>
+      </div>
+    </div>
+
+    <div class="cap-controls">
+      <div class="cap-grid">
+        <button class="btn btn-amber cap-btn-lg" id="btn-snap-glitch">
+          <span>Snap Glitch</span>
+          <small>Flags glitch + saves AI box</small>
+        </button>
+        <button class="btn btn-green cap-btn-lg" id="btn-snap-cube">
+          <span>Snap Cube</span>
+          <small>Normal positive frame</small>
+        </button>
+        <button class="btn btn-primary cap-btn-lg" id="btn-snap-burst">
+          <span>Burst ×6</span>
+          <small>Move cube slowly (2s)</small>
+        </button>
+        <button class="btn btn-purple cap-btn-lg" id="btn-snap-neg">
+          <span>No Cube (Neg)</span>
+          <small>Auto-labeled background</small>
+        </button>
+      </div>
+
+      <div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:5px;">Session tags (attached to next captures):</div>
+        <div class="tag-row" id="capture-tags"></div>
+      </div>
+
+      <div class="upload-card">
+        <div style="font-size:12px;font-weight:700;">Upload Photos or Extract Video Frames (.MOV / .MP4)</div>
+        <div class="upload-row">
+          <label class="btn btn-sm btn-green">
+            Upload Photos
+            <input type="file" id="input-upload-photos" accept="image/*" multiple hidden />
+          </label>
+          <label class="btn btn-sm btn-purple">
+            Upload Negatives
+            <input type="file" id="input-upload-negatives" accept="image/*" multiple hidden />
+          </label>
+          <label class="btn btn-sm btn-primary">
+            Extract Video
+            <input type="file" id="input-upload-video" accept="video/*" hidden />
+          </label>
+          <select id="video-frame-count" class="btn btn-sm" style="padding:4px 8px;">
+            <option value="8">8 frames</option>
+            <option value="12" selected>12 frames</option>
+            <option value="20">20 frames</option>
+          </select>
+          <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+            <input type="checkbox" id="upload-mark-glitch" checked /> Tag as glitch
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:5px;">Recent captures on Mac (tap to label):</div>
+        <div class="recent-strip" id="recent-strip"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 2: LABELER ==================== -->
+  <section id="view-label" class="view">
+    <aside class="sidebar">
+      <div class="filter-bar" id="filter-bar">
+        <button class="filter-btn active" data-filter="unlabeled">Unlabeled</button>
+        <button class="filter-btn" data-filter="glitch">Glitches</button>
+        <button class="filter-btn" data-filter="labeled">Labeled</button>
+        <button class="filter-btn" data-filter="negative">Negs</button>
+        <button class="filter-btn" data-filter="all">All</button>
+      </div>
+      <div class="item-list" id="item-list"></div>
+    </aside>
+
+    <main class="editor-main">
+      <div class="editor-canvas-wrap">
+        <canvas id="label-canvas"></canvas>
+        <div class="empty-state hidden" id="editor-empty">
+          <div style="font-size:16px;font-weight:700;color:var(--text);">No photos in this filter</div>
+          <div style="font-size:13px;max-width:360px;">
+            Click <b>Connect iPhone (QR)</b> above to snap glitchy frames straight from your phone over Wi-Fi, or switch filters on the left.
+          </div>
+        </div>
+      </div>
+
+      <div class="editor-toolbar">
+        <div class="toolbar-row">
+          <div class="toolbar-group">
+            <button class="btn btn-green" id="btn-save-next">Save Cube & Next <span class="kbd">S</span></button>
+            <button class="btn btn-purple" id="btn-mark-neg">No Cube <span class="kbd">N</span></button>
+            <button class="btn btn-primary" id="btn-ai-predict">AI Predict <span class="kbd">P</span></button>
+            <button class="btn" id="btn-reset-hex">Reset Hex <span class="kbd">R</span></button>
+            <button class="btn btn-amber" id="btn-toggle-glitch">Glitch <span class="kbd">G</span></button>
+            <button class="btn btn-red" id="btn-delete-item">Delete <span class="kbd">Del</span></button>
+          </div>
+          <div class="toolbar-group">
+            <span class="geom-pill ok" id="label-geom-pill">—</span>
+            <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;cursor:pointer;">
+              <input type="checkbox" id="chk-show-ghost" checked /> Show AI Ghost
+            </label>
+            <button class="btn btn-sm" id="btn-prev-item">← Prev</button>
+            <button class="btn btn-sm" id="btn-next-item">Next →</button>
+          </div>
+        </div>
+        <div class="toolbar-row">
+          <div class="tag-row" id="label-tags"></div>
+          <div style="font-size:11px;color:var(--muted);" id="label-item-info">
+            Drag the 7 corners (C, T, TR, BR, B, BL, TL) so the 3×3 sticker grid aligns.
+          </div>
+        </div>
+      </div>
+    </main>
+  </section>
+</div>
+
+<!-- Connect iPhone Modal -->
+<div class="modal-backdrop hidden" id="connect-modal">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div style="font-weight:700;font-size:16px;">Connect Your iPhone (Same Wi-Fi)</div>
+      <button class="btn btn-sm" id="btn-close-modal">Close</button>
+    </div>
+    <div class="qr-box"><img id="connect-qr-img" alt="iPhone QR Code" /></div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.45;">
+      Scan with your iPhone Camera for <b>live rear camera + real-time CubeNet overlay</b>.
+      First time in Safari: tap <b>Show Details → visit this website</b> to trust this local Mac certificate.
+    </div>
+    <div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:3px;">iPhone Live Camera URL (HTTPS):</div>
+      <div class="code-box" id="modal-https-url">—</div>
+    </div>
+    <div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:3px;">No-cert Upload Fallback (HTTP):</div>
+      <div class="code-box" id="modal-http-url">—</div>
+    </div>
+    <div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:3px;">After labeling, fine-tune & export CubeNet on Mac:</div>
+      <div class="code-box" id="modal-train-cmd" style="cursor:pointer;" title="Click to copy">python3 -u ml/train_cubenet.py --resume</div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="module">
+import {
+  VERTEX_ORDER,
+  CubeNetModel,
+  getLetterboxParams,
+  unletterboxVertices,
+  isValidCubeGeometry
+} from '/js/cubeNetInference.js';
+
+const PRESET_TAGS = [
+  'marble', 'white-on-white', 'low-light', 'glare',
+  'far', 'close', 'stickered', 'stickerless', 'hand-in-frame', 'angled'
+];
+
+const FACE_QUADS = [
+  ['T', 'TR', 'C', 'TL'],
+  ['TL', 'C', 'B', 'BL'],
+  ['C', 'TR', 'BR', 'B']
+];
+
+const state = {
+  tab: (location.pathname === '/capture' || window.innerWidth < 760) ? 'capture' : 'label',
+  info: null,
+  filter: 'unlabeled',
+  items: [],
+  activeItemId: null,
+  activeImage: null,
+  editVerts: null,
+  editPresence: 1,
+  editGlitch: false,
+  editTags: new Set(),
+  dragKey: null,
+  dragPos: null,
+  captureTags: new Set(['marble']),
+  liveAiEnabled: true,
+  liveModel: null,
+  liveStream: null,
+  facingMode: 'environment',
+  liveLastPred: null,
+  livePrevVerts: null,
+  liveBusy: false,
+  liveLastRun: 0,
+  burstRunning: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2100);
+}
+
+// Exact 2D projective homography (matching src/cube/photoMapping.js)
+function bilerpQuad(p00, p10, p11, p01, u, v) {
+  const x0 = p00.x, y0 = p00.y, x1 = p10.x, y1 = p10.y, x2 = p11.x, y2 = p11.y, x3 = p01.x, y3 = p01.y;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
+  const dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+  const det = dx1 * dy2 - dx2 * dy1;
+  if (Math.abs(det) < 1e-6 || (Math.abs(dx3) < 1e-6 && Math.abs(dy3) < 1e-6)) {
+    const topX = x0 + (x1 - x0) * u, topY = y0 + (y1 - y0) * u;
+    const botX = x3 + (x2 - x3) * u, botY = y3 + (y2 - y3) * u;
+    return { x: topX + (botX - topX) * v, y: topY + (botY - topY) * v };
+  }
+  const g = (dx3 * dy2 - dx2 * dy3) / det;
+  const h = (dx1 * dy3 - dx3 * dy1) / det;
+  const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3;
+  const d = y1 - y0 + g * y1, e = y3 - y0 + h * y3;
+  const denom = g * u + h * v + 1;
+  return { x: (a * u + b * v + x0) / denom, y: (d * u + e * v + y0) / denom };
+}
+
+function createDefaultHex(w, h, scale = 0.28) {
+  const cx = w / 2, cy = h / 2, r = Math.min(w, h) * scale;
+  const c30 = Math.sqrt(3) / 2;
+  return {
+    C:  { x: cx, y: cy },
+    T:  { x: cx, y: cy - r },
+    TR: { x: cx + r * c30, y: cy - r * 0.5 },
+    BR: { x: cx + r * c30, y: cy + r * 0.5 },
+    B:  { x: cx, y: cy + r },
+    BL: { x: cx - r * c30, y: cy + r * 0.5 },
+    TL: { x: cx - r * c30, y: cy - r * 0.5 }
+  };
+}
+
+function cloneVerts(v) {
+  if (!v) return null;
+  const out = {};
+  for (const k of VERTEX_ORDER) out[k] = { x: Number(v[k].x), y: Number(v[k].y) };
+  return out;
+}
+
+function drawHexOverlay(ctx, verts, { color = '#34d399', grid = true, dashed = false, handles = false, activeKey = null, lineWidth = 2.5 } = {}) {
+  if (!verts) return;
+  ctx.save();
+  if (dashed) ctx.setLineDash([8, 6]);
+
+  if (grid) {
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.58)';
+    ctx.lineWidth = Math.max(1, lineWidth * 0.55);
+    for (const [k00, k10, k11, k01] of FACE_QUADS) {
+      const p00 = verts[k00], p10 = verts[k10], p11 = verts[k11], p01 = verts[k01];
+      for (const t of [1 / 3, 2 / 3]) {
+        const a = bilerpQuad(p00, p10, p11, p01, t, 0);
+        const b = bilerpQuad(p00, p10, p11, p01, t, 1);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        const c = bilerpQuad(p00, p10, p11, p01, 0, t);
+        const d = bilerpQuad(p00, p10, p11, p01, 1, t);
+        ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.stroke();
+      }
+    }
+  }
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineJoin = 'round';
+  const outer = ['T', 'TR', 'BR', 'B', 'BL', 'TL'];
+  ctx.beginPath();
+  ctx.moveTo(verts[outer[0]].x, verts[outer[0]].y);
+  for (let i = 1; i < outer.length; i++) ctx.lineTo(verts[outer[i]].x, verts[outer[i]].y);
+  ctx.closePath();
+  ctx.stroke();
+
+  for (const rib of ['TR', 'TL', 'B']) {
+    ctx.beginPath();
+    ctx.moveTo(verts.C.x, verts.C.y);
+    ctx.lineTo(verts[rib].x, verts[rib].y);
+    ctx.stroke();
+  }
+
+  if (handles) {
+    ctx.setLineDash([]);
+    const handleR = Math.max(8, Math.min(15, ctx.canvas.width * 0.016));
+    for (const k of VERTEX_ORDER) {
+      const p = verts[k];
+      const isAct = k === activeKey;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isAct ? handleR * 1.25 : handleR, 0, Math.PI * 2);
+      ctx.fillStyle = k === 'C' ? '#38bdf8' : isAct ? '#fbbf24' : '#34d399';
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#020617';
+      ctx.stroke();
+
+      ctx.font = `700 ${Math.round(handleR * 1.05)}px -apple-system, sans-serif`;
+      ctx.fillStyle = '#020617';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.strokeText(k, p.x + handleR + 4, p.y + 4);
+      ctx.fillText(k, p.x + handleR + 4, p.y + 4);
+    }
+  }
+  ctx.restore();
+}
+
+// ==================== Live Browser CubeNet-DSNT (Two-Stage Crop-Zoom) ====================
+const lbCanvas = document.createElement('canvas');
+lbCanvas.width = 96; lbCanvas.height = 96;
+const lbCtx = lbCanvas.getContext('2d', { willReadFrequently: true });
+const workCanvas = document.createElement('canvas');
+const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+
+async function loadBrowserModel() {
+  try {
+    const bust = `?t=${Date.now()}`;
+    const [mRes, bRes] = await Promise.all([
+      fetch('/models/cubenet-v1.json' + bust),
+      fetch('/models/cubenet-v1.bin' + bust)
+    ]);
+    const manifest = await mRes.json();
+    const bin = await bRes.arrayBuffer();
+    state.liveModel = new CubeNetModel(manifest, bin);
+    $('live-ai-badge').textContent = 'CubeNet Ready';
+  } catch (err) {
+    $('live-ai-badge').textContent = 'AI model unavailable';
+  }
+}
+
+function runTwoStageLive(srcCanvas, prevVerts) {
+  const net = state.liveModel;
+  if (!net) return null;
+  const srcW = srcCanvas.width, srcH = srcCanvas.height;
+
+  const detectZoomed = (seed) => {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const k of VERTEX_ORDER) {
+      minX = Math.min(minX, seed[k].x); maxX = Math.max(maxX, seed[k].x);
+      minY = Math.min(minY, seed[k].y); maxY = Math.max(maxY, seed[k].y);
+    }
+    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5;
+    const span = Math.max(maxX - minX, maxY - minY);
+    const side = Math.min(Math.max(span * 1.55, 64), Math.max(srcW, srcH) * 1.15);
+    const cropX = cx - side * 0.5, cropY = cy - side * 0.5;
+    const sx0 = Math.max(0, cropX), sy0 = Math.max(0, cropY);
+    const sx1 = Math.min(srcW, cropX + side), sy1 = Math.min(srcH, cropY + side);
+    if (sx1 - sx0 < 8 || sy1 - sy0 < 8) return null;
+
+    lbCtx.fillStyle = '#000';
+    lbCtx.fillRect(0, 0, 96, 96);
+    const sc = 96 / side;
+    lbCtx.drawImage(srcCanvas, sx0, sy0, sx1 - sx0, sy1 - sy0, (sx0 - cropX) * sc, (sy0 - cropY) * sc, (sx1 - sx0) * sc, (sy1 - sy0) * sc);
+    const out = net.predictLetterboxed(lbCtx.getImageData(0, 0, 96, 96).data, 4);
+    const verts = {};
+    for (const k of VERTEX_ORDER) {
+      verts[k] = { x: cropX + out.vertices[k].x * side, y: cropY + out.vertices[k].y * side };
+    }
+    const geomOk = isValidCubeGeometry(verts, srcW, srcH);
+    return { presence: out.presence, vertices: verts, geomOk, detected: out.presence >= 0.65 && geomOk, zoomed: true };
+  };
+
+  if (prevVerts) {
+    const z = detectZoomed(prevVerts);
+    if (z?.detected && z.presence >= 0.70) return z;
+  }
+
+  const { nw, nh, padX, padY } = getLetterboxParams(srcW, srcH, 96);
+  lbCtx.fillStyle = '#000';
+  lbCtx.fillRect(0, 0, 96, 96);
+  lbCtx.drawImage(srcCanvas, 0, 0, srcW, srcH, padX, padY, nw, nh);
+  const out = net.predictLetterboxed(lbCtx.getImageData(0, 0, 96, 96).data, 4);
+  const verts = unletterboxVertices(out.vertices, srcW, srcH, 96);
+  const geomOk = isValidCubeGeometry(verts, srcW, srcH);
+  const coarse = { presence: out.presence, vertices: verts, geomOk, detected: out.presence >= 0.65 && geomOk, zoomed: false };
+
+  if (coarse.detected) {
+    const xs = VERTEX_ORDER.map(k => verts[k].x), ys = VERTEX_ORDER.map(k => verts[k].y);
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    if (span < Math.min(srcW, srcH) * 0.72) {
+      const ref = detectZoomed(verts);
+      if (ref?.detected) return ref;
+    }
+  }
+  return coarse;
+}
+
+function getCoverCrop(srcW, srcH, dstW, dstH) {
+  const sr = srcW / Math.max(srcH, 1), dr = dstW / Math.max(dstH, 1);
+  let sx = 0, sy = 0, sw = srcW, sh = srcH;
+  if (sr > dr) { sw = srcH * dr; sx = (srcW - sw) / 2; }
+  else { sh = srcW / dr; sy = (srcH - sh) / 2; }
+  return { sx, sy, sw, sh };
+}
+
+// ==================== Camera Capture Loop ====================
+async function startCamera() {
+  const fb = $('cam-fallback');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    fb.classList.remove('hidden');
+    $('cam-fallback-title').textContent = 'Live camera requires HTTPS';
+    $('cam-fallback-msg').textContent = state.info?.iphone_https_url
+      ? `Open ${state.info.iphone_https_url} in Safari for live rear camera, or upload photos/videos below.`
+      : 'Open the HTTPS URL for live camera, or upload photos/videos below.';
+    return;
+  }
+  try {
+    stopCamera();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: state.facingMode }, width: { ideal: 1280 }, height: { ideal: 960 } },
+      audio: false
+    });
+    state.liveStream = stream;
+    const vid = $('cam-video');
+    vid.srcObject = stream;
+    await vid.play();
+    fb.classList.add('hidden');
+    requestAnimationFrame(cameraTick);
+  } catch (err) {
+    fb.classList.remove('hidden');
+    $('cam-fallback-title').textContent = 'Camera unavailable';
+    $('cam-fallback-msg').textContent = err?.message || 'Grant camera permission or upload photos/videos below.';
+  }
+}
+
+function stopCamera() {
+  if (state.liveStream) {
+    state.liveStream.getTracks().forEach(t => t.stop());
+    state.liveStream = null;
+  }
+  $('cam-video').srcObject = null;
+}
+
+function cameraTick(now) {
+  if (state.tab !== 'capture' || !state.liveStream) return;
+  requestAnimationFrame(cameraTick);
+
+  const vid = $('cam-video');
+  const overlay = $('cam-overlay');
+  const wrap = $('cam-wrap');
+  const rect = wrap.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(rect.height * dpr));
+  if (overlay.width !== w || overlay.height !== h) {
+    overlay.width = w; overlay.height = h;
+  }
+  const ctx = overlay.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+
+  if (vid.readyState >= 2 && vid.videoWidth > 0 && state.liveAiEnabled && state.liveModel && now - state.liveLastRun >= 110) {
+    state.liveLastRun = now;
+    const crop = getCoverCrop(vid.videoWidth, vid.videoHeight, w, h);
+    const sw = 320, sh = Math.max(1, Math.round((h / Math.max(w, 1)) * sw));
+    workCanvas.width = sw; workCanvas.height = sh;
+    workCtx.drawImage(vid, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, sw, sh);
+
+    const pred = runTwoStageLive(workCanvas, state.livePrevVerts);
+    if (pred) {
+      state.liveLastPred = { ...pred, sampleW: sw, sampleH: sh };
+      state.livePrevVerts = pred.detected ? pred.vertices : null;
+      const badge = $('live-ai-badge');
+      const pct = Math.round(pred.presence * 100);
+      if (pred.detected) {
+        badge.className = 'ai-badge ok';
+        badge.textContent = `Cube ${pct}% ${pred.zoomed ? '(zoom)' : '(full)'}`;
+      } else if (pred.presence >= 0.35 && !pred.geomOk) {
+        badge.className = 'ai-badge err';
+        badge.textContent = `Glitch/Bad Geom ${pct}%`;
+      } else {
+        badge.className = 'ai-badge';
+        badge.textContent = `No Cube (${pct}%)`;
+      }
+    }
+  }
+
+  if (state.liveAiEnabled && state.liveLastPred && state.liveLastPred.presence >= 0.35) {
+    const p = state.liveLastPred;
+    const sx = w / p.sampleW, sy = h / p.sampleH;
+    const scaled = {};
+    for (const k of VERTEX_ORDER) scaled[k] = { x: p.vertices[k].x * sx, y: p.vertices[k].y * sy };
+    drawHexOverlay(ctx, scaled, {
+      color: p.detected ? '#34d399' : '#f87171',
+      grid: p.detected,
+      dashed: !p.detected,
+      lineWidth: 3
+    });
+  }
+}
+
+async function snapFromLiveCamera({ glitch = false, isNegative = false, source = 'iphone-live' } = {}) {
+  const vid = $('cam-video');
+  if (!vid || vid.readyState < 2 || !vid.videoWidth) {
+    showToast('Camera not active — use Upload Photos below');
+    return null;
+  }
+  const wrap = $('cam-wrap').getBoundingClientRect();
+  const crop = getCoverCrop(vid.videoWidth, vid.videoHeight, wrap.width, wrap.height);
+  const snapW = 720;
+  const snapH = Math.max(1, Math.round((wrap.height / Math.max(wrap.width, 1)) * snapW));
+  const c = document.createElement('canvas');
+  c.width = snapW; c.height = snapH;
+  c.getContext('2d').drawImage(vid, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, snapW, snapH);
+
+  // Flash feedback
+  const fl = $('cam-flash');
+  fl.classList.add('on');
+  setTimeout(() => fl.classList.remove('on'), 90);
+
+  // Scale latest live AI prediction to snapshot coords if fresh
+  let aiVerts = null, aiPres = 0, aiGeomOk = false;
+  if (!isNegative && state.liveLastPred) {
+    const p = state.liveLastPred;
+    aiPres = p.presence;
+    aiGeomOk = p.geomOk;
+    aiVerts = {};
+    for (const k of VERTEX_ORDER) {
+      aiVerts[k] = {
+        x: (p.vertices[k].x / p.sampleW) * snapW,
+        y: (p.vertices[k].y / p.sampleH) * snapH
+      };
+    }
+  }
+
+  const res = await fetch('/api/capture', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      image: c.toDataURL('image/jpeg', 0.90),
+      source,
+      is_negative: isNegative,
+      glitch,
+      tags: Array.from(state.captureTags),
+      ai_vertices: aiVerts,
+      ai_presence: aiPres,
+      ai_geom_ok: aiGeomOk
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Upload failed');
+  updateStatsUI(data.stats);
+  await refreshItems(false);
+  return data.item;
+}
+
+// ==================== API & Data Sync ====================
+function updateStatsUI(stats) {
+  if (!stats) return;
+  $('header-stats').innerHTML =
+    `<b>${stats.unlabeled}</b> unlabeled · <b>${stats.labeled_pos}</b> cubes · <b>${stats.labeled_neg}</b> negs · <b>${stats.glitches}</b> glitches`;
+}
+
+async function fetchInfo() {
+  const res = await fetch('/api/info');
+  state.info = await res.json();
+  updateStatsUI(state.info.stats);
+  const httpsUrl = state.info.iphone_https_url || state.info.iphone_http_url;
+  $('modal-https-url').textContent = state.info.iphone_https_url || '(HTTPS disabled)';
+  $('modal-http-url').textContent = state.info.iphone_http_url || '—';
+  $('connect-qr-img').src = `/api/qr.svg?text=${encodeURIComponent(httpsUrl)}`;
+}
+
+async function refreshItems(autoSelect = false) {
+  const res = await fetch(`/api/items?filter=${encodeURIComponent(state.filter)}`);
+  const data = await res.json();
+  state.items = data.items || [];
+  updateStatsUI(data.stats);
+  renderSidebar();
+  renderRecentStrip();
+
+  if (autoSelect || (state.activeItemId && !state.items.some(i => i.id === state.activeItemId))) {
+    if (state.items.length > 0) selectItem(state.items[0].id);
+    else clearEditor();
+  } else if (!state.activeItemId && state.items.length > 0) {
+    selectItem(state.items[0].id);
+  }
+}
+
+async function renderRecentStrip() {
+  const res = await fetch('/api/items?filter=all');
+  const data = await res.json();
+  const strip = $('recent-strip');
+  strip.innerHTML = '';
+  for (const it of (data.items || []).slice(0, 14)) {
+    const img = document.createElement('img');
+    img.src = `/images/${it.filename}`;
+    img.className = 'recent-thumb' + (it.glitch ? ' glitch' : '') + (it.status === 'labeled' && it.presence === 0 ? ' neg' : '');
+    img.title = `${it.id} (${it.status})`;
+    img.onclick = () => {
+      switchTab('label');
+      state.filter = 'all';
+      syncFilterButtons();
+      refreshItems(false).then(() => selectItem(it.id));
+    };
+    strip.appendChild(img);
+  }
+}
+
+function renderSidebar() {
+  const list = $('item-list');
+  list.innerHTML = '';
+  for (const it of state.items) {
+    const row = document.createElement('div');
+    row.className = 'item-row' + (it.id === state.activeItemId ? ' active' : '');
+    row.onclick = () => selectItem(it.id);
+
+    const statusBadge = it.status === 'labeled'
+      ? (it.presence ? '<span class="badge ok">✓ Cube</span>' : '<span class="badge neg">∅ Neg</span>')
+      : '<span class="badge unlabeled">? Unlabeled</span>';
+    const glitchBadge = it.glitch ? '<span class="badge glitch">⚠ Glitch</span>' : '';
+    const aiBadge = `<span class="badge">AI ${Math.round((it.ai_presence || 0) * 100)}%</span>`;
+
+    row.innerHTML = `
+      <img src="/images/${it.filename}" loading="lazy" />
+      <div class="item-meta">
+        <div class="item-id">${it.id}</div>
+        <div class="badges">${statusBadge}${glitchBadge}${aiBadge}</div>
+      </div>
+    `;
+    list.appendChild(row);
+  }
+}
+
+// ==================== 7-Corner Labeler Canvas ====================
+function clearEditor() {
+  state.activeItemId = null;
+  state.activeImage = null;
+  state.editVerts = null;
+  $('editor-empty').classList.remove('hidden');
+  const ctx = $('label-canvas').getContext('2d');
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  $('label-geom-pill').textContent = '—';
+}
+
+function selectItem(itemId) {
+  const item = state.items.find(i => i.id === itemId);
+  if (!item) return;
+  state.activeItemId = item.id;
+  state.editPresence = item.status === 'labeled' ? item.presence : 1;
+  state.editGlitch = Boolean(item.glitch);
+  state.editTags = new Set(item.tags || []);
+  $('editor-empty').classList.add('hidden');
+  renderSidebar();
+  renderLabelTags();
+  $('btn-toggle-glitch').classList.toggle('btn-amber', state.editGlitch);
+
+  const img = new Image();
+  img.onload = () => {
+    state.activeImage = img;
+    if (item.vertices) state.editVerts = cloneVerts(item.vertices);
+    else if (item.ai_vertices) state.editVerts = cloneVerts(item.ai_vertices);
+    else state.editVerts = createDefaultHex(img.naturalWidth, img.naturalHeight, 0.28);
+
+    const canvas = $('label-canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    $('label-item-info').textContent =
+      `${item.id} · ${img.naturalWidth}×${img.naturalHeight} · source: ${item.source} · AI conf: ${Math.round((item.ai_presence || 0) * 100)}%`;
+    drawLabelCanvas();
+  };
+  img.src = `/images/${item.filename}`;
+}
+
+function drawLabelCanvas() {
+  const canvas = $('label-canvas');
+  const ctx = canvas.getContext('2d');
+  const img = state.activeImage;
+  if (!img) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+  const item = state.items.find(i => i.id === state.activeItemId);
+
+  // Draw faint magenta ghost of CubeNet's original prediction
+  if ($('chk-show-ghost').checked && item?.ai_vertices) {
+    drawHexOverlay(ctx, item.ai_vertices, {
+      color: 'rgba(244, 114, 182, 0.78)',
+      grid: false,
+      dashed: true,
+      handles: false,
+      lineWidth: Math.max(2, canvas.width * 0.003)
+    });
+  }
+
+  const pill = $('label-geom-pill');
+  if (state.editPresence === 0) {
+    pill.className = 'geom-pill neg';
+    pill.textContent = 'Marked: No Cube (Negative)';
+  } else if (state.editVerts) {
+    const ok = isValidCubeGeometry(state.editVerts, canvas.width, canvas.height);
+    pill.className = 'geom-pill ' + (ok ? 'ok' : 'bad');
+    pill.textContent = ok ? '3D Geometry: OK' : '3D Geometry: Check Corners';
+    drawHexOverlay(ctx, state.editVerts, {
+      color: ok ? '#34d399' : '#fbbf24',
+      grid: true,
+      handles: true,
+      activeKey: state.dragKey,
+      lineWidth: Math.max(2.5, canvas.width * 0.004)
+    });
+  }
+
+  // Magnifier loupe while dragging a corner for sub-pixel precision!
+  if (state.dragKey && state.editVerts) {
+    const pt = state.editVerts[state.dragKey];
+    const loupeSize = Math.round(Math.min(canvas.width, canvas.height) * 0.28);
+    const pad = 16;
+    const lx = pt.x < canvas.width * 0.5 ? canvas.width - loupeSize - pad : pad;
+    const ly = pad;
+    const zoom = 2.6;
+    const srcSide = loupeSize / zoom;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, loupeSize, loupeSize, 12);
+    ctx.clip();
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(lx, ly, loupeSize, loupeSize);
+    ctx.drawImage(
+      img,
+      pt.x - srcSide / 2, pt.y - srcSide / 2, srcSide, srcSide,
+      lx, ly, loupeSize, loupeSize
+    );
+    // Crosshair inside loupe
+    const cx = lx + loupeSize / 2, cy = ly + loupeSize / 2;
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, cy); ctx.lineTo(cx + 18, cy);
+    ctx.moveTo(cx, cy - 18); ctx.lineTo(cx, cy + 18);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, loupeSize, loupeSize, 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function getCanvasPoint(e) {
+  const canvas = $('label-canvas');
+  const rect = canvas.getBoundingClientRect();
+  const cw = canvas.width, ch = canvas.height;
+  const cRatio = cw / Math.max(ch, 1), bRatio = rect.width / Math.max(rect.height, 1);
+  let dw = rect.width, dh = rect.height, ox = 0, oy = 0;
+  if (cRatio > bRatio) { dh = rect.width / cRatio; oy = (rect.height - dh) / 2; }
+  else { dw = rect.height * cRatio; ox = (rect.width - dw) / 2; }
+  return {
+    x: ((e.clientX - rect.left - ox) / Math.max(dw, 1)) * cw,
+    y: ((e.clientY - rect.top - oy) / Math.max(dh, 1)) * ch
+  };
+}
+
+const labelCanvas = $('label-canvas');
+labelCanvas.addEventListener('pointerdown', (e) => {
+  if (!state.editVerts || !state.activeImage) return;
+  const p = getCanvasPoint(e);
+  const hitR = Math.max(26, labelCanvas.width * 0.048);
+  let best = null, bestD = hitR;
+  for (const k of VERTEX_ORDER) {
+    const d = Math.hypot(state.editVerts[k].x - p.x, state.editVerts[k].y - p.y);
+    if (d < bestD) { bestD = d; best = k; }
+  }
+  if (best) {
+    state.editPresence = 1;
+    state.dragKey = best;
+    labelCanvas.setPointerCapture(e.pointerId);
+    drawLabelCanvas();
+  }
+});
+
+labelCanvas.addEventListener('pointermove', (e) => {
+  if (!state.dragKey || !state.editVerts) return;
+  const p = getCanvasPoint(e);
+  state.editVerts[state.dragKey] = {
+    x: Math.max(2, Math.min(labelCanvas.width - 2, p.x)),
+    y: Math.max(2, Math.min(labelCanvas.height - 2, p.y))
+  };
+  drawLabelCanvas();
+});
+
+const endDrag = () => {
+  if (state.dragKey) {
+    state.dragKey = null;
+    drawLabelCanvas();
+  }
+};
+labelCanvas.addEventListener('pointerup', endDrag);
+labelCanvas.addEventListener('pointercancel', endDrag);
+
+async function saveCurrent(presence) {
+  if (!state.activeItemId) return;
+  const curIdx = state.items.findIndex(i => i.id === state.activeItemId);
+  const nextId = state.items[curIdx + 1]?.id || state.items[curIdx - 1]?.id || null;
+
+  const body = {
+    status: 'labeled',
+    presence,
+    vertices: presence === 1 ? state.editVerts : null,
+    glitch: state.editGlitch,
+    tags: Array.from(state.editTags)
+  };
+  const res = await fetch(`/api/items/${state.activeItemId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!res.ok) { showToast(data.error || 'Save failed'); return; }
+  showToast(presence === 1 ? 'Saved cube label!' : 'Saved as No Cube (Negative)');
+  updateStatsUI(data.stats);
+  await refreshItems(false);
+  if (nextId && state.items.some(i => i.id === nextId)) selectItem(nextId);
+  else if (state.items.length > 0) selectItem(state.items[0].id);
+  else clearEditor();
+}
+
+async function deleteCurrent() {
+  if (!state.activeItemId) return;
+  const curIdx = state.items.findIndex(i => i.id === state.activeItemId);
+  const nextId = state.items[curIdx + 1]?.id || state.items[curIdx - 1]?.id || null;
+  const res = await fetch(`/api/items/${state.activeItemId}`, { method: 'DELETE' });
+  const data = await res.json();
+  if (!res.ok) { showToast(data.error || 'Delete failed'); return; }
+  showToast('Deleted image');
+  updateStatsUI(data.stats);
+  await refreshItems(false);
+  if (nextId && state.items.some(i => i.id === nextId)) selectItem(nextId);
+  else if (state.items.length > 0) selectItem(state.items[0].id);
+  else clearEditor();
+}
+
+async function runServerPredict() {
+  if (!state.activeItemId) return;
+  const res = await fetch(`/api/items/${state.activeItemId}/predict`, { method: 'POST' });
+  const data = await res.json();
+  if (!res.ok) { showToast(data.error || 'Predict failed'); return; }
+  state.editPresence = 1;
+  state.editVerts = cloneVerts(data.prediction.vertices);
+  const idx = state.items.findIndex(i => i.id === state.activeItemId);
+  if (idx >= 0) state.items[idx] = data.item;
+  drawLabelCanvas();
+  showToast(`AI predicted (${Math.round(data.prediction.presence * 100)}%)`);
+}
+
+function stepItem(delta) {
+  if (!state.items.length) return;
+  const idx = state.items.findIndex(i => i.id === state.activeItemId);
+  const next = Math.max(0, Math.min(state.items.length - 1, (idx < 0 ? 0 : idx) + delta));
+  selectItem(state.items[next].id);
+}
+
+// ==================== UI Wiring ====================
+function renderTagRow(containerId, activeSet, onChange) {
+  const el = $(containerId);
+  el.innerHTML = '';
+  for (const tag of PRESET_TAGS) {
+    const pill = document.createElement('span');
+    pill.className = 'tag-pill' + (activeSet.has(tag) ? ' active' : '');
+    pill.textContent = tag;
+    pill.onclick = () => {
+      if (activeSet.has(tag)) activeSet.delete(tag);
+      else activeSet.add(tag);
+      renderTagRow(containerId, activeSet, onChange);
+      if (onChange) onChange();
+    };
+    el.appendChild(pill);
+  }
+}
+
+function renderLabelTags() {
+  renderTagRow('label-tags', state.editTags);
+}
+
+function syncFilterButtons() {
+  document.querySelectorAll('.filter-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.filter === state.filter);
+  });
+}
+
+function switchTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $('view-capture').classList.toggle('active', tab === 'capture');
+  $('view-label').classList.toggle('active', tab === 'label');
+  if (tab === 'capture') {
+    startCamera();
+    renderRecentStrip();
+  } else {
+    stopCamera();
+    refreshItems(false);
+  }
+}
+
+document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+document.querySelectorAll('.filter-btn').forEach(b => b.addEventListener('click', () => {
+  state.filter = b.dataset.filter;
+  syncFilterButtons();
+  refreshItems(true);
+}));
+
+$('btn-toggle-live-ai').onclick = () => {
+  state.liveAiEnabled = !state.liveAiEnabled;
+  $('btn-toggle-live-ai').textContent = `Live AI: ${state.liveAiEnabled ? 'ON' : 'OFF'}`;
+  if (!state.liveAiEnabled) $('live-ai-badge').textContent = 'Live AI Paused';
+};
+$('btn-cam-flip').onclick = () => {
+  state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+  startCamera();
+};
+$('btn-retry-cam').onclick = () => startCamera();
+
+$('btn-snap-glitch').onclick = async () => {
+  try {
+    const it = await snapFromLiveCamera({ glitch: true, isNegative: false, source: 'iphone-glitch' });
+    if (it) showToast(`Saved glitch! (${it.id.slice(-6)})`);
+  } catch (e) { showToast(e.message); }
+};
+$('btn-snap-cube').onclick = async () => {
+  try {
+    const it = await snapFromLiveCamera({ glitch: false, isNegative: false, source: 'iphone-live' });
+    if (it) showToast(`Saved cube! (${it.id.slice(-6)})`);
+  } catch (e) { showToast(e.message); }
+};
+$('btn-snap-neg').onclick = async () => {
+  try {
+    const it = await snapFromLiveCamera({ glitch: false, isNegative: true, source: 'iphone-neg' });
+    if (it) showToast('Saved & auto-labeled No Cube!');
+  } catch (e) { showToast(e.message); }
+};
+$('btn-snap-burst').onclick = async () => {
+  if (state.burstRunning) return;
+  state.burstRunning = true;
+  const btn = $('btn-snap-burst');
+  btn.disabled = true;
+  let saved = 0;
+  try {
+    for (let i = 0; i < 6; i++) {
+      showToast(`Burst ${i + 1} / 6…`);
+      const it = await snapFromLiveCamera({ glitch: false, isNegative: false, source: 'iphone-burst' });
+      if (it) saved++;
+      await new Promise(r => setTimeout(r, 340));
+    }
+    showToast(`Burst complete: ${saved} frames saved!`);
+  } catch (e) {
+    showToast(e.message);
+  } finally {
+    state.burstRunning = false;
+    btn.disabled = false;
+  }
+};
+
+async function handlePhotoUpload(files, isNegative) {
+  if (!files || !files.length) return;
+  const glitch = !isNegative && $('upload-mark-glitch').checked;
+  const tags = Array.from(state.captureTags).join(',');
+  let count = 0;
+  for (const file of files) {
+    const buf = await file.arrayBuffer();
+    const qs = new URLSearchParams({
+      source: isNegative ? 'upload-neg' : 'upload',
+      negative: isNegative ? '1' : '0',
+      glitch: glitch ? '1' : '0',
+      tags
+    });
+    const res = await fetch('/api/capture?' + qs.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: buf
+    });
+    if (res.ok) count++;
+  }
+  showToast(`Uploaded ${count} photo${count === 1 ? '' : 's'}!`);
+  await refreshItems(false);
+}
+
+$('input-upload-photos').addEventListener('change', (e) => {
+  handlePhotoUpload(Array.from(e.target.files || []), false);
+  e.target.value = '';
+});
+$('input-upload-negatives').addEventListener('change', (e) => {
+  handlePhotoUpload(Array.from(e.target.files || []), true);
+  e.target.value = '';
+});
+$('input-upload-video').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  showToast('Extracting video frames on Mac…');
+  const ext = file.name.includes('.') ? '.' + file.name.split('.').pop().toLowerCase() : '.mov';
+  const qs = new URLSearchParams({
+    count: $('video-frame-count').value,
+    glitch: $('upload-mark-glitch').checked ? '1' : '0',
+    tags: Array.from(state.captureTags).join(','),
+    ext
+  });
+  try {
+    const res = await fetch('/api/upload-video?' + qs.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: await file.arrayBuffer()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Video extract failed');
+    showToast(`Extracted ${data.count} frames from video!`);
+    updateStatsUI(data.stats);
+    await refreshItems(false);
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Labeler controls
+$('btn-save-next').onclick = () => saveCurrent(1);
+$('btn-mark-neg').onclick = () => saveCurrent(0);
+$('btn-ai-predict').onclick = () => runServerPredict();
+$('btn-reset-hex').onclick = () => {
+  if (!state.activeImage) return;
+  state.editPresence = 1;
+  state.editVerts = createDefaultHex(state.activeImage.naturalWidth, state.activeImage.naturalHeight, 0.28);
+  drawLabelCanvas();
+};
+$('btn-toggle-glitch').onclick = () => {
+  state.editGlitch = !state.editGlitch;
+  $('btn-toggle-glitch').classList.toggle('btn-amber', state.editGlitch);
+};
+$('btn-delete-item').onclick = () => deleteCurrent();
+$('btn-prev-item').onclick = () => stepItem(-1);
+$('btn-next-item').onclick = () => stepItem(1);
+$('chk-show-ghost').onchange = () => drawLabelCanvas();
+
+// Keyboard shortcuts on Mac labeler
+window.addEventListener('keydown', (e) => {
+  if (state.tab !== 'label' || !$('connect-modal').classList.contains('hidden')) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  const k = e.key.toLowerCase();
+  if (k === 's' || e.key === 'Enter') { e.preventDefault(); saveCurrent(1); }
+  else if (k === 'n') { e.preventDefault(); saveCurrent(0); }
+  else if (k === 'p') { e.preventDefault(); runServerPredict(); }
+  else if (k === 'r') { e.preventDefault(); $('btn-reset-hex').click(); }
+  else if (k === 'g') { e.preventDefault(); $('btn-toggle-glitch').click(); }
+  else if (e.key === 'ArrowLeft' || k === 'a') { e.preventDefault(); stepItem(-1); }
+  else if (e.key === 'ArrowRight' || k === 'd') { e.preventDefault(); stepItem(1); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteCurrent(); }
+});
+
+// Modal & Reload
+$('btn-connect-iphone').onclick = () => $('connect-modal').classList.remove('hidden');
+$('btn-close-modal').onclick = () => $('connect-modal').classList.add('hidden');
+$('connect-modal').addEventListener('click', (e) => {
+  if (e.target === $('connect-modal')) $('connect-modal').classList.add('hidden');
+});
+$('modal-train-cmd').onclick = () => {
+  navigator.clipboard?.writeText('python3 -u ml/train_cubenet.py --resume');
+  showToast('Copied training command!');
+};
+$('btn-reload-model').onclick = async () => {
+  await fetch('/api/reload-model', { method: 'POST' });
+  await loadBrowserModel();
+  showToast('Reloaded CubeNet weights!');
+};
+
+// Auto-poll on Mac labeler so newly snapped iPhone photos appear live!
+setInterval(async () => {
+  if (state.tab !== 'label' || state.dragKey) return;
+  try {
+    const res = await fetch(`/api/items?filter=${encodeURIComponent(state.filter)}`);
+    const data = await res.json();
+    updateStatsUI(data.stats);
+    const oldIds = state.items.map(i => i.id).join(',');
+    const newIds = (data.items || []).map(i => i.id).join(',');
+    if (oldIds !== newIds) {
+      state.items = data.items || [];
+      renderSidebar();
+      if (!state.activeItemId && state.items.length > 0) selectItem(state.items[0].id);
+    }
+  } catch {}
+}, 3000);
+
+// Boot
+renderTagRow('capture-tags', state.captureTags);
+fetchInfo();
+loadBrowserModel();
+switchTab(state.tab);
+</script>
+</body>
+</html>

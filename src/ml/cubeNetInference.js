@@ -364,7 +364,7 @@ export function isValidCubeGeometry(verts, srcW, srcH) {
   const eTLBL = Math.hypot(verts.TL.x - verts.BL.x, verts.TL.y - verts.BL.y);
   const eTRBR = Math.hypot(verts.TR.x - verts.BR.x, verts.TR.y - verts.BR.y);
   if (eCB < minDim * 0.05) return false;
-  if (eTLBL > eCB * 1.38 || eTRBR > eCB * 1.38) return false;
+  if (eTLBL > eCB * 1.52 || eTRBR > eCB * 1.52) return false;
   if (eTLBL < eCB * 0.35 || eTRBR < eCB * 0.35) return false;
 
   // Top face back edges cannot be wildly longer than front top edges

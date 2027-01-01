@@ -7,10 +7,12 @@ folds BatchNorm into Conv weights, and exports pure Float16 weights for zero-dep
 in-browser JavaScript inference.
 """
 
+import argparse
 import json
 import math
 import os
 import struct
+import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 
@@ -19,9 +21,18 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import ConcatDataset, Dataset, DataLoader
+
+ML_DIR = os.path.dirname(os.path.abspath(__file__))
+if ML_DIR not in sys.path:
+    sys.path.insert(0, ML_DIR)
 
 from synth_cube import generate_sample, letterbox_image_and_kpts
+from real_dataset_loader import (
+    RealCubeDataset,
+    load_real_dataset_entries,
+    split_real_entries,
+)
 
 IMG_SIZE = 96
 HM_SIZE = 24
@@ -130,8 +141,8 @@ class CubeNetDSNT(nn.Module):
         # Center of each 24x24 heatmap cell in [0, 1]
         hm_pts = (torch.arange(HM_SIZE, dtype=torch.float32) + 0.5) / HM_SIZE
         hmy, hmx = torch.meshgrid(hm_pts, hm_pts, indexing='ij')
-        self.register_buffer('hm_x', hmx.view(1, 1, HM_SIZE, HM_SIZE))
-        self.register_buffer('hm_y', hmy.view(1, 1, HM_SIZE, HM_SIZE))
+        self.register_buffer('hm_x', hmx.contiguous().clone().view(1, 1, HM_SIZE, HM_SIZE))
+        self.register_buffer('hm_y', hmy.contiguous().clone().view(1, 1, HM_SIZE, HM_SIZE))
 
         # Encoder
         self.stem = ConvBNAct(5, 24, k=3, s=2, p=1)        # -> 48x48
@@ -373,32 +384,139 @@ def predict_real_image(model, device, img_path, out_vis_path):
     return pres, pts
 
 
+@torch.no_grad()
+def evaluate_loader(model, loader, device):
+    model.eval()
+    px_err = 0.0
+    pos_n = 0
+    pres_correct = 0
+    total = 0
+    for x, p, kp in loader:
+        x, p, kp = x.to(device), p.to(device), kp.to(device)
+        pred_pres, pred_kp, _ = model(x)
+        pres_correct += int(((torch.sigmoid(pred_pres) > 0.5) == (p > 0.5)).sum().item())
+        total += x.size(0)
+        pos_mask = p > 0.5
+        if pos_mask.any():
+            diff = (pred_kp[pos_mask] - kp[pos_mask]) * IMG_SIZE
+            dist = torch.sqrt((diff * diff).sum(dim=-1) + 1e-8)
+            px_err += float(dist.mean(dim=-1).sum().item())
+            pos_n += int(pos_mask.sum().item())
+    return (
+        px_err / max(pos_n, 1),
+        100.0 * pres_correct / max(total, 1),
+        pos_n,
+        total,
+    )
+
+
+@torch.no_grad()
+def eval_real_dataset(model, device, real_dir):
+    entries = load_real_dataset_entries(real_dir)
+    if not entries:
+        print(f"No labeled real entries found in {real_dir}/labels.json")
+        return
+    ds = RealCubeDataset(entries, augment=False, repeat=1)
+    loader = DataLoader(ds, batch_size=32, shuffle=False, num_workers=0)
+    mean_px, pres_acc, pos_n, total = evaluate_loader(model, loader, device)
+    print(f"Real dataset eval ({total} images, {pos_n} cubes): mean_err={mean_px:.2f}px (of 96), pres_acc={pres_acc:.2f}%")
+
+    # Print per-image worst errors so glitch regressions jump right out
+    model.eval()
+    per_item = []
+    for e in entries:
+        bgr = cv2.imread(e['img_path'])
+        if bgr is None:
+            continue
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        canvas, gt_kp = letterbox_image_and_kpts(
+            rgb, e['kpts_px'].copy() if e['presence'] > 0.5 else None, out_size=IMG_SIZE
+        )
+        x = torch.from_numpy((canvas.astype(np.float32) / 255.0 * 2.0 - 1.0).transpose(2, 0, 1)).unsqueeze(0).to(device)
+        pl, pk, _ = model(x)
+        pr = float(torch.sigmoid(pl)[0].cpu())
+        err = float('nan')
+        if e['presence'] > 0.5:
+            diff = (pk[0].cpu().numpy() - gt_kp) * IMG_SIZE
+            err = float(np.sqrt((diff * diff).sum(axis=-1)).mean())
+        per_item.append((err if not math.isnan(err) else -1.0, e['id'], e['presence'], pr, e['glitch']))
+
+    per_item.sort(reverse=True)
+    print("Top worst real samples:")
+    for err, iid, gt_p, pr, gl in per_item[:10]:
+        tag = ' [GLITCH]' if gl else ''
+        if gt_p > 0.5:
+            print(f"  {iid}: err={err:.2f}px | pres={pr:.3f}{tag}")
+        else:
+            print(f"  {iid}: NEG | pres={pr:.3f}{tag}")
+
+
 def main():
-    import sys
-    resume = '--resume' in sys.argv
+    parser = argparse.ArgumentParser(description='Train or fine-tune CubeNet-DSNT (synthetic + real collected data)')
+    parser.add_argument('--resume', action='store_true', help='Fine-tune from ml/cubenet_v1.pt')
+    parser.add_argument('--real-dir', default='ml/real_dataset', help='Directory containing collected real labels.json + images/')
+    parser.add_argument('--real-ratio', type=float, default=0.30, help='Target fraction of training epoch from real labeled data (default: 0.30)')
+    parser.add_argument('--epochs', type=int, default=None, help='Override epoch count')
+    parser.add_argument('--eval-real', action='store_true', help='Evaluate current ml/cubenet_v1.pt on real dataset without training')
+    args = parser.parse_args()
+
+    resume = args.resume
     device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu')
+
+    model = CubeNetDSNT().to(device)
+    ckpt_path = 'ml/cubenet_v1.pt'
+    if (resume or args.eval_real) and os.path.exists(ckpt_path):
+        model.load_state_dict(torch.load(ckpt_path, map_location=device))
+        print(f"Loaded checkpoint {ckpt_path}")
+
+    if args.eval_real:
+        eval_real_dataset(model, device, args.real_dir)
+        return
+
     print(f"Training CubeNetDSNT on {device} (resume={resume})")
 
-    n_train = 22000 if resume else 34000
+    real_entries = load_real_dataset_entries(args.real_dir)
+    real_train_entries, real_val_entries = split_real_entries(real_entries) if real_entries else ([], [])
+
+    n_train = 18000 if (resume and real_entries) else (22000 if resume else 34000)
     seed_base = 500000 if resume else 200000
     train_imgs, train_pres, train_kpts = build_dataset(n_train, base_seed=seed_base, num_workers=8)
     val_imgs, val_pres, val_kpts = build_dataset(2000, base_seed=970000, num_workers=8)
 
-    train_loader = DataLoader(CubeArrayDataset(train_imgs, train_pres, train_kpts, augment=True), batch_size=128, shuffle=True, num_workers=0)
+    synth_train_ds = CubeArrayDataset(train_imgs, train_pres, train_kpts, augment=True)
+    real_val_loader = None
+
+    if real_train_entries:
+        # Upsample real labeled photos (with on-the-fly Pass 1 + Pass 2 geometric/photometric aug)
+        # so real iPhone data makes up ~real_ratio of every epoch!
+        target_real_samples = int(n_train * (args.real_ratio / max(1.0 - args.real_ratio, 0.05)))
+        effective_base = sum(2 if e.get('glitch') else 1 for e in real_train_entries)
+        repeat = max(1, min(400, round(target_real_samples / max(effective_base, 1))))
+        real_train_ds = RealCubeDataset(real_train_entries, augment=True, repeat=repeat, glitch_boost=2)
+        real_val_ds = RealCubeDataset(real_val_entries, augment=False, repeat=1)
+        real_val_loader = DataLoader(real_val_ds, batch_size=64, shuffle=False, num_workers=0)
+        train_ds = ConcatDataset([synth_train_ds, real_train_ds])
+        print(
+            f"Loaded {len(real_entries)} real labeled images "
+            f"(train={len(real_train_entries)}, val={len(real_val_entries)}) -> "
+            f"{len(real_train_ds)} augmented real samples/epoch (repeat={repeat}x)"
+        )
+    else:
+        train_ds = synth_train_ds
+        print(f"No labeled real images found in {args.real_dir}/labels.json (training on synthetic data only)")
+
+    train_loader = DataLoader(train_ds, batch_size=128, shuffle=True, num_workers=0)
     val_loader = DataLoader(CubeArrayDataset(val_imgs, val_pres, val_kpts, augment=False), batch_size=128, shuffle=False, num_workers=0)
 
-    model = CubeNetDSNT().to(device)
-    if resume and os.path.exists('ml/cubenet_v1.pt'):
-        model.load_state_dict(torch.load('ml/cubenet_v1.pt', map_location=device))
-        print("Loaded checkpoint ml/cubenet_v1.pt for fine-tuning")
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Model parameters: {n_params:,} (~{n_params * 2 / 1024:.1f} KB FP16)")
 
-    epochs = 12 if resume else 28
-    lr = 9e-4 if resume else 2.5e-3
+    epochs = args.epochs or (12 if resume else 28)
+    lr = 7e-4 if (resume and real_entries) else (9e-4 if resume else 2.5e-3)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=5e-5)
 
+    best_score = 999.0
     best_val_err = 999.0
     best_state = None
     t_start = time.time()
@@ -406,6 +524,7 @@ def main():
     for epoch in range(1, epochs + 1):
         model.train()
         tr_loss = 0.0
+        n_seen = 0
         for x, p, kp in train_loader:
             x, p, kp = x.to(device), p.to(device), kp.to(device)
             opt.zero_grad(set_to_none=True)
@@ -423,42 +542,38 @@ def main():
             loss.backward()
             opt.step()
             tr_loss += float(loss.item()) * x.size(0)
+            n_seen += x.size(0)
         sched.step()
 
-        # Validate
-        model.eval()
-        val_px_err = 0.0
-        val_pos_n = 0
-        pres_correct = 0
-        val_total = 0
-        with torch.no_grad():
-            for x, p, kp in val_loader:
-                x, p, kp = x.to(device), p.to(device), kp.to(device)
-                pred_pres, pred_kp, _ = model(x)
-                pres_correct += int(((torch.sigmoid(pred_pres) > 0.5) == (p > 0.5)).sum().item())
-                val_total += x.size(0)
-                pos_mask = p > 0.5
-                if pos_mask.any():
-                    # Mean Euclidean distance in 96x96 pixels
-                    diff = (pred_kp[pos_mask] - kp[pos_mask]) * IMG_SIZE
-                    dist = torch.sqrt((diff * diff).sum(dim=-1) + 1e-8)
-                    val_px_err += float(dist.mean(dim=-1).sum().item())
-                    val_pos_n += int(pos_mask.sum().item())
+        mean_px, pres_acc, _, _ = evaluate_loader(model, val_loader, device)
+        score = mean_px
+        real_str = ''
+        if real_val_loader is not None:
+            r_px, r_acc, r_pos, _ = evaluate_loader(model, real_val_loader, device)
+            real_str = f" | real_err={r_px:.2f}px real_pres={r_acc:.1f}%"
+            if r_pos >= 4:
+                score = 0.40 * mean_px + 0.60 * r_px
 
-        mean_px = val_px_err / max(val_pos_n, 1)
-        pres_acc = 100.0 * pres_correct / max(val_total, 1)
-        if mean_px < best_val_err:
+        if score < best_score:
+            best_score = score
             best_val_err = mean_px
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
 
         if epoch == 1 or epoch % 3 == 0 or epoch == epochs:
-            print(f"Epoch {epoch:2d}/{epochs} | loss={tr_loss/len(train_imgs):.4f} | val_err={mean_px:.2f}px (of 96) | pres_acc={pres_acc:.2f}% | elapsed={time.time()-t_start:.1f}s")
+            print(
+                f"Epoch {epoch:2d}/{epochs} | loss={tr_loss/max(n_seen,1):.4f} | "
+                f"val_err={mean_px:.2f}px (of 96) | pres_acc={pres_acc:.2f}%{real_str} | "
+                f"elapsed={time.time()-t_start:.1f}s"
+            )
 
     model.load_state_dict(best_state)
-    torch.save(best_state, 'ml/cubenet_v1.pt')
+    torch.save(best_state, ckpt_path)
     print(f"Best validation keypoint error: {best_val_err:.2f} px on 96x96 ({best_val_err/IMG_SIZE*100:.2f}% of frame)")
 
     export_model_fp16(model, 'public/models')
+
+    if real_entries:
+        eval_real_dataset(model, device, args.real_dir)
 
     # Test directly on the user's real untouched GAN cube photos if present in scratch
     scratch = '/Users/matthew/.gemini/antigravity-cli/brain/6e86035e-5b6e-4d6d-905a-fff766834508/scratch'

@@ -230,9 +230,13 @@ def _generate_background(rng, w, h):
     return np.clip(img_u8.astype(np.float32) + grain, 0, 255).astype(np.uint8)
 
 
-def _make_camera_matrix(rng, img_w, img_h, zoomed_crop=False):
+def _make_camera_matrix(rng, img_w, img_h, zoomed_crop=False, yaw_override_deg=None):
     """Build a realistic pinhole camera looking near the (+1,+1,+1) corner."""
-    yaw = math.radians(rng.uniform(20.0, 70.0))
+    if yaw_override_deg is not None:
+        yaw = math.radians(yaw_override_deg)
+    else:
+        # Wider 14..76 deg yaw covers oblique 3-face views where one side face is narrow!
+        yaw = math.radians(rng.uniform(14.0, 76.0))
     # Pitch up to 64 deg covers steep downward countertop shots!
     pitch = math.radians(rng.uniform(15.0, 64.0))
     roll = math.radians(rng.uniform(-20.0, 20.0))
@@ -287,7 +291,63 @@ def _project_points(pts3d, cam_pos, R, f, cx, cy):
     return np.stack([u, v], axis=-1), z
 
 
-def _draw_cube_on_image(rng, img, cam_pos, R, f, cx, cy):
+def _draw_hand_near_cube(rng, img, verts_2d, span, occlude_heavy=False):
+    """Draw realistic multi-finger skin-tone hand/thumb near or gripping the cube."""
+    h, w = img.shape[:2]
+    skin_base = np.array([
+        rng.uniform(135, 228),
+        rng.uniform(95, 182),
+        rng.uniform(72, 152),
+    ], dtype=np.float32)
+    skin_dark = np.clip(skin_base * rng.uniform(0.68, 0.84), 25, 235)
+    col_main = tuple(int(c) for c in skin_base)
+    col_shadow = tuple(int(c) for c in skin_dark)
+
+    from_right = rng.random() < 0.72
+    cx = float(verts_2d[0, 0])
+    cy = float(verts_2d[0, 1])
+
+    if occlude_heavy:
+        # Mid-flip grab: palm + 2-3 thick fingers covering a large chunk of the cube
+        anchor_x = int(w + 20) if from_right else int(-20)
+        anchor_y = int(cy + rng.uniform(-0.3, 0.6) * span)
+        thick = max(8, int(span * rng.uniform(0.24, 0.36)))
+        for fi in range(int(rng.integers(2, 4))):
+            tx = int(cx + rng.uniform(-0.35, 0.35) * span)
+            ty = int(cy + rng.uniform(-0.35, 0.35) * span)
+            cv2.line(img, (anchor_x, anchor_y + fi * thick), (tx, ty), col_shadow, thick + 3, lineType=cv2.LINE_AA)
+            cv2.line(img, (anchor_x, anchor_y + fi * thick), (tx, ty), col_main, thick, lineType=cv2.LINE_AA)
+        return
+
+    # Realistic fingertips approaching or lightly resting next to BR/TR/B (like real countertop videos!)
+    n_fingers = int(rng.integers(1, 4))
+    side_v = verts_2d[3] if from_right else verts_2d[5]
+    top_v = verts_2d[2] if from_right else verts_2d[6]
+    thick = max(5, int(span * rng.uniform(0.11, 0.21)))
+    dir_x = 1.0 if from_right else -1.0
+
+    for fi in range(n_fingers):
+        if rng.random() < 0.55:
+            # Fingers resting on countertop next to the cube
+            fx = int(side_v[0] + dir_x * rng.uniform(0.12, 0.55) * span + fi * dir_x * thick * 0.9)
+            fy = int(side_v[1] + rng.uniform(-0.15, 0.45) * span)
+            bx = int(fx + dir_x * rng.uniform(0.2, 0.7) * span)
+            by = int(h + 25)
+        else:
+            # Thumb/index lightly touching TR/BR edge while positioning cube
+            t = rng.uniform(0.0, 1.0)
+            ex = side_v[0] * (1 - t) + top_v[0] * t
+            ey = side_v[1] * (1 - t) + top_v[1] * t
+            fx = int(ex + dir_x * rng.uniform(-0.04, 0.14) * span)
+            fy = int(ey + rng.uniform(-0.08, 0.18) * span)
+            bx = int(w + 25) if from_right else int(-25)
+            by = int(fy + rng.uniform(0.1, 0.7) * span)
+        cv2.line(img, (bx, by), (fx, fy), col_shadow, thick + 2, lineType=cv2.LINE_AA)
+        cv2.line(img, (bx, by), (fx, fy), col_main, thick, lineType=cv2.LINE_AA)
+        cv2.circle(img, (fx, fy), max(3, thick // 2), col_main, -1, lineType=cv2.LINE_AA)
+
+
+def _draw_cube_on_image(rng, img, cam_pos, R, f, cx, cy, force_hand_occlude=False):
     """Render a realistic 3D Rubik's cube (stickerless or black-bordered stickered) onto img."""
     h, w = img.shape[:2]
 
@@ -387,10 +447,13 @@ def _draw_cube_on_image(rng, img, cam_pos, R, f, cx, cy):
         gap = rng.uniform(0.055, 0.115)
         corner_cut = rng.uniform(0.02, 0.065)
 
-    hex_poly = verts_2d[[1, 2, 3, 4, 5, 6]].astype(np.int32)
+    hex_poly = cv2.convexHull(np.round(verts_2d).astype(np.int32))
     cv2.fillConvexPoly(img, hex_poly, body_col, lineType=cv2.LINE_AA)
 
-    for fi, (p00, du, dv, _) in enumerate(FACE_SPECS_3D):
+    for fi, (p00, du, dv, normal) in enumerate(FACE_SPECS_3D):
+        face_center = p00 + 0.5 * du + 0.5 * dv
+        if float(np.dot(normal, cam_pos - face_center)) <= 0.02:
+            continue
         shade = face_shades[fi]
         grid = face_grids[fi]
         for r in range(3):
@@ -439,12 +502,10 @@ def _draw_cube_on_image(rng, img, cam_pos, R, f, cx, cy):
             alpha = rng.uniform(0.04, 0.14)
             img[:] = cv2.addWeighted(sheen, alpha, img, 1.0 - alpha, 0)
 
-    if rng.random() < 0.10:
-        skin_tone = np.array([rng.uniform(110, 220), rng.uniform(80, 175), rng.uniform(60, 145)])
-        side_v = verts_2d[5] if rng.random() < 0.5 else verts_2d[3]
-        finger_end = (int(side_v[0] + rng.uniform(-12, 12)), int(side_v[1] + rng.uniform(-6, 10)))
-        finger_base = (int(side_v[0] + rng.uniform(-60, 60)), h + 15)
-        cv2.line(img, finger_base, finger_end, tuple(int(c) for c in skin_tone), int(span * rng.uniform(0.11, 0.18)), lineType=cv2.LINE_AA)
+    if force_hand_occlude:
+        _draw_hand_near_cube(rng, img, verts_2d, span, occlude_heavy=True)
+    elif rng.random() < 0.28:
+        _draw_hand_near_cube(rng, img, verts_2d, span, occlude_heavy=False)
 
     return verts_2d
 
@@ -491,7 +552,7 @@ def _apply_camera_effects(rng, img):
     return out
 
 
-def generate_sample(seed, out_size=96, neg_prob=0.16):
+def generate_sample(seed, out_size=96, neg_prob=0.22):
     """Generate a single (image_rgb_u8 [out_size, out_size, 3], presence float32, kpts [7, 2])."""
     rng = np.random.default_rng(seed)
 
@@ -506,9 +567,29 @@ def generate_sample(seed, out_size=96, neg_prob=0.16):
     bg = _generate_background(rng, w, h)
 
     if not zoomed_crop and rng.random() < neg_prob:
-        img = _apply_camera_effects(rng, bg)
-        canvas, kpts = letterbox_image_and_kpts(img, None, out_size=out_size)
-        return canvas, np.float32(0.0), kpts
+        neg_kind = rng.random()
+        if neg_kind < 0.45:
+            # Empty tabletop / marble / room clutter
+            img = _apply_camera_effects(rng, bg)
+            canvas, kpts = letterbox_image_and_kpts(img, None, out_size=out_size)
+            return canvas, np.float32(0.0), kpts
+        elif neg_kind < 0.80:
+            # Hard negative: straight-on 2-face cube (not a 3-face scannable corner!)
+            cand = bg.copy()
+            yaw_deg = float(rng.uniform(-6.0, 6.0) if rng.random() < 0.5 else rng.uniform(84.0, 96.0))
+            cam_pos, R, f, cx, cy = _make_camera_matrix(rng, w, h, zoomed_crop=False, yaw_override_deg=yaw_deg)
+            _draw_cube_on_image(rng, cand, cam_pos, R, f, cx, cy)
+            img = _apply_camera_effects(rng, cand)
+            canvas, kpts = letterbox_image_and_kpts(img, None, out_size=out_size)
+            return canvas, np.float32(0.0), kpts
+        else:
+            # Hard negative: hand gripping/flipping cube mid-turn
+            cand = bg.copy()
+            cam_pos, R, f, cx, cy = _make_camera_matrix(rng, w, h, zoomed_crop=False)
+            _draw_cube_on_image(rng, cand, cam_pos, R, f, cx, cy, force_hand_occlude=True)
+            img = _apply_camera_effects(rng, cand)
+            canvas, kpts = letterbox_image_and_kpts(img, None, out_size=out_size)
+            return canvas, np.float32(0.0), kpts
 
     verts_2d = None
     img = None
